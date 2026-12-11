@@ -24,8 +24,8 @@ SRC = ROOT / 'src'
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from seamem_plugin import (cli, config, dsh_install, install as installer,  # noqa: E402
-                           lifecycle, platform_commands, service)
+from seamem_plugin import (bootstrap, cli, config, dsh_install,  # noqa: E402
+                           install as installer, lifecycle, platform_commands, service)
 
 
 def _completed(code: int = 0, stdout: str = '', stderr: str = '') -> subprocess.CompletedProcess:
@@ -52,8 +52,8 @@ class WindowsServiceCase(unittest.TestCase):
         (self.plugin / 'bin' / 'seamem-plugin').write_text('#!/usr/bin/env python3\n', encoding='utf-8')
         (self.plugin / 'bin' / 'seamem-run').write_text('#!/bin/sh\n', encoding='utf-8')
         (self.plugin / 'bin' / 'seamem-run.cmd').write_text('@echo off\n', encoding='utf-8')
-        (self.plugin / '.venv' / 'bin').mkdir(parents=True)
-        self.venv_python = self.plugin / '.venv' / 'bin' / 'python'
+        self.venv_python = bootstrap.venv_python(self.plugin)
+        self.venv_python.parent.mkdir(parents=True, exist_ok=True)
         self.venv_python.write_text('#!/bin/sh\n', encoding='utf-8')
         self.venv_python.chmod(0o755)
         environment = {
@@ -123,14 +123,14 @@ class WatchCommandTests(WindowsServiceCase):
 
     def test_posix_command_arrays_are_unchanged(self) -> None:
         resolved = self.plugin.resolve()
-        expected = [str(platform_commands.venv_python(resolved)),
-                    str(platform_commands.plugin_path(resolved)),
-                    'watch', '--harness', 'codex', '--interval', '5',
-                    '--project', self.project_real]
         for system in ('darwin', 'linux'):
             with self.subTest(system=system), mock.patch.dict(
                     os.environ, {'SEAMEM_SERVICE_PLATFORM': system}), \
                     mock.patch.object(platform_commands, 'is_windows', return_value=False):
+                expected = [str(platform_commands.venv_python(resolved)),
+                            str(platform_commands.plugin_path(resolved)),
+                            'watch', '--harness', 'codex', '--interval', '5',
+                            '--project', self.project_real]
                 self.assertEqual(service.watch_command(self.plugin, self.project), expected)
 
     def test_task_name_is_stable_and_project_specific(self) -> None:

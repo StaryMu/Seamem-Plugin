@@ -42,8 +42,8 @@ def write_transcript(path: Path, rows: list[dict]) -> None:
 
 class HookTestCase(unittest.TestCase):
     def setUp(self) -> None:
-        self._home = tempfile.TemporaryDirectory()
-        self._project = tempfile.TemporaryDirectory()
+        self._home = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self._project = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self._home.cleanup)
         self.addCleanup(self._project.cleanup)
         self.home = Path(self._home.name)
