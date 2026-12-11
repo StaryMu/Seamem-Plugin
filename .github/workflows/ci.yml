@@ -178,8 +178,15 @@ jobs:
           $code = $LASTEXITCODE
           $output | Tee-Object -FilePath test-output.txt
           if ($code -ne 0) {
-            $matches = $output | Select-String -Pattern '^(FAIL|ERROR):'
-            foreach ($match in $matches) { Write-Host "::error title=Windows test failure::$match" }
+            $lines = @($output)
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+              if ($lines[$i] -match '^(FAIL|ERROR):') {
+                $end = [Math]::Min($i + 24, $lines.Count - 1)
+                $body = ($lines[$i..$end] -join ' | ')
+                Write-Host "::error title=Windows test failure::$body"
+                $i = $end
+              }
+            }
             exit $code
           }
       - name: Windows test failure summary
