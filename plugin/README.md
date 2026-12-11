@@ -6,7 +6,7 @@ Long-term memory for Claude Code, Codex and MCP-capable harnesses. Past session
 transcripts are kept verbatim, organized into SeaMem **Owners**, and recalled as
 original text with provenance; nothing is summarized into a lossy memory.
 
-**v0.3 surface.** MCP tools are the default integration. One install command per
+**v1.0 surface.** MCP tools are the default integration. One install command per
 harness enables SeaMem for the current project. Fast recall makes zero model
 calls and stays local. Opt-in deep recall runs the engine's real construction and
 Planner over a configured OpenAI-compatible endpoint, or returns an explicit
@@ -43,7 +43,9 @@ plugin/install.sh claude-code        # same as: plugin/bin/seamem-plugin install
 
 # the other harnesses
 plugin/bin/seamem-plugin install codex
+plugin/bin/seamem-plugin install codex --watch --apply   # full-auto Codex ingest
 plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
+plugin/bin/seamem-plugin install dsh --watch --apply --project <dsh-workspace>
 ```
 
 Elsewhere in this README, `seamem-plugin` is shorthand for the checkout's
@@ -56,11 +58,21 @@ live integration (existing shared config files are backed up first), enables
 SeaMem for the current project, and prints changed/restart/undo hints. There is
 no separate bootstrap, enable or apply step.
 
+The runtime is isolated: `uv` installs Python 3.12 and every dependency into
+`plugin/.venv`. Hooks, MCP and shard builds run with that interpreter, never the
+user's global site-packages. Without `uv`, `install.sh`/`get.sh` stop with one
+line: `uv is required: install it with: curl -LsSf https://astral.sh/uv/install.sh | sh`
+(set `SEAMEM_INSTALL_UV=1` to run that command automatically). If the venv is
+missing, `bin/seamem-run` falls back to `python3` only for standard-library
+commands (hooks, ingest, recall, MCP) and warns on stderr; `build` and `deep`
+refuse to run until `seamem-plugin bootstrap` completes.
+
 | Harness | What the command writes |
 |---|---|
 | `claude-code` | a recorded, reversible `~/.claude/skills/seamem` symlink; project enabled |
 | `codex` | a managed `[mcp_servers.seamem]` block in `~/.codex/config.toml` after backup; project enabled |
 | `deepseek` | a managed `base_url` entry (or TOML block) in the existing config named by `--config`, after backup; project enabled |
+| `dsh` | a managed MCP client entry in `~/.dsh/profiles/desktop/cordis.patch.yml` after backup, plus a sandbox patch; project enabled |
 
 Restart the harness afterwards. `seamem-plugin doctor` checks the result and
 `seamem-plugin uninstall <harness>` is the one-command undo.
@@ -121,10 +133,27 @@ or `claude --plugin-dir <path>`.
 
 ## Codex
 
-`seamem-plugin install codex` provisions the venv, writes one delimited
-`[mcp_servers.seamem]` block to `~/.codex/config.toml` after a timestamped
-backup, and enables the current project. Restart Codex. `AGENTS.md` is never
-written or edited. Codex has no stop hook, so automatic ingest is a watcher:
+`seamem-plugin install codex` provisions the plugin-owned venv, writes one
+delimited `[mcp_servers.seamem]` block to `~/.codex/config.toml` after a
+timestamped backup, and enables the current project. Restart Codex. `AGENTS.md`
+is never written or edited.
+
+Older Codex releases have no plugin hook surface, and the watcher never depends on hook trust. Full-auto ingest is one command:
+
+```bash
+seamem-plugin install codex --watch --apply     # write and load the watch service
+seamem-plugin install codex --watch             # sandbox copy of the service only
+seamem-plugin install codex --no-watch          # default: no service, no login item
+```
+
+On macOS the service is
+`~/Library/LaunchAgents/com.seamem.watch.<project>.plist` (launchd with
+`RunAtLoad` and `KeepAlive`); on Linux it is
+`~/.config/systemd/user/seamem-watch-<project>.service` (`Restart=always`).
+`seamem-plugin uninstall codex` stops and removes it. Windows is not supported:
+the service returns an explicit error and writes nothing.
+
+The same watcher can run in the foreground:
 
 ```bash
 seamem-plugin watch --harness codex             # poll every 5s
@@ -136,18 +165,62 @@ from each rollout using stored offsets, and starts the same detached
 `build --session <id>` the Claude Code Stop hook uses for every session that
 gained records. It never writes harness config. Manual ingest remains available
 with `seamem-plugin ingest --path <session>.jsonl --harness codex` followed by
-`seamem-plugin build --session <session-id>`. Codex support has been validated
-only against a temporary `CODEX_HOME`; the real Codex runtime was not exercised
-here.
+`seamem-plugin build --session <session-id>`. Codex support is validated end to
+end against a real Codex session store and in tests against a temporary
+`CODEX_HOME`.
 
-## DeepSeek Harness
+The same checkout also ships a Codex plugin (`.codex-plugin/plugin.json`,
+`hooks/codex-hooks.json`, `.mcp.codex.json`). `install codex` registers it as a
+local marketplace and installs `seamem@seamem`; the plugin contributes
+`SessionStart`, `UserPromptSubmit` and `Stop` hooks plus the MCP server. Codex
+does not trust plugin hooks automatically: run `/hooks` once, review the SeaMem
+entry, trust it, then restart Codex. Without that trust the MCP tools and the
+watcher still work; only hook-time ingest and pointer injection stay off.
 
-The official DeepSeek harness is not installed on this machine; the adapter is
-direction-based and validated against a synthetic OpenAI-compatible harness.
-`seamem-plugin install deepseek --config PATH` provisions the venv, sets the
-managed `base_url` entry (JSON key or TOML block) in that existing config after
-a backup, and enables the current project. Without `--config` it only writes
-the sandbox snippet (still provisions and enables). Then run the local proxy:
+## DeepSeek Harness (DSH)
+
+DSH is supported end to end: transcript parser, watcher and MCP bundle. DSH
+keeps one archive per session at
+`<DSH_HOME>/sessions/**/session.v4.jsonl.zstd` (`DSH_HOME` defaults to
+`~/.dsh`). The archive is zstd-compressed, multi-frame JSONL; the normal
+bootstrap installs the `zstandard` and `PyYAML` dependencies.
+
+```bash
+# run from (or name) the DSH workspace SeaMem should remember
+seamem-plugin install dsh --watch --apply --project <dsh-workspace>
+```
+
+`install dsh` provisions the venv, writes a sandbox patch at
+`~/.seamem/sandbox/dsh/seamem-dsh.patch.yml`, appends one managed MCP client
+entry to `~/.dsh/profiles/desktop/cordis.patch.yml` after a timestamped backup,
+and enables the project. The entry is wrapped in
+`# >>> seamem mcp (managed) >>>` / `# <<< seamem mcp (managed) <<<`; an
+existing entry with `id: mcp-seamem` is left alone instead of duplicated.
+`--watch --apply` also loads a launchd/systemd watcher that runs
+`seamem-plugin watch --harness dsh` and builds sessions automatically.
+`install dsh --no-apply` writes only the sandbox patch. Restart DSH after
+installing so it loads the MCP server.
+
+MCP is a separate protocol from the model provider. DSH reaches its model
+through its own provider configuration; the SeaMem MCP server is a separate
+stdio client entry. No Anthropic Messages or OpenAI-compatible proxy rewrite is
+involved.
+
+`uninstall dsh` removes the marked block (with a backup), the sandbox patch and
+the watch service, and leaves every other entry in the patch file untouched.
+The watcher can also be run by hand with `seamem-plugin watch --harness dsh
+--once`; `--max-builds` bounds concurrent build subprocesses (default 2).
+`seamem-plugin ingest --path <archive>.zstd --harness dsh` exercises the parser
+directly.
+
+### Legacy OpenAI-compatible `deepseek` adapter
+
+The separate `deepseek` harness name remains for OpenAI-compatible endpoints and
+is unrelated to DSH. `seamem-plugin install deepseek --config PATH` provisions
+the venv, sets the managed `base_url` entry (JSON key or TOML block) in that
+existing config after a backup, and enables the current project. Without
+`--config` it only writes the sandbox snippet (still provisions and enables).
+Then run the local proxy:
 
 ```bash
 seamem-plugin proxy --upstream https://api.example.com/v1/chat/completions --port 8765
@@ -171,8 +244,10 @@ Optional inspection and opt-out tools. None is required after a normal install.
 ```
 seamem-plugin install <harness> --dry-run       # print the exact plan, write nothing
 seamem-plugin install <harness> --no-apply      # sandbox output only; no live change
-seamem-plugin install <harness> --apply         # back-compat alias; live is default
+seamem-plugin install <harness> --apply         # back-compat alias; with codex --watch it loads the service
 seamem-plugin install codex --print-agents-snippet
+seamem-plugin install codex --watch --apply     # background Codex ingest service
+seamem-plugin install codex --watch --dry-run   # print the service plan
 seamem-plugin bootstrap                         # venv + engine deps + tokenizer
 seamem-plugin enable | disable --project DIR [--dry-run]
 seamem-plugin install <harness> --dest DIR --project DIR
@@ -284,7 +359,7 @@ Still missing from the deep path, stated plainly:
   endpoint and returns original evidence, not a generated answer.
 - No writes to `settings.json`, `AGENTS.md`, `CLAUDE.md`, `MEMORY.md` or
   `enabledPlugins`. The only Claude Code path written is the recorded, reversible
-  `~/.claude/skills/seamem` symlink; Codex/DeepSeek changes are backed-up blocks.
+  `~/.claude/skills/seamem` symlink; Codex, DeepSeek and DSH changes are backed-up blocks.
 
 See [INTEGRATION.md](INTEGRATION.md) (design contract) and [SPEC.md](SPEC.md) (interfaces).
 

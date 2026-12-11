@@ -1,0 +1,39 @@
+{
+  "description": "SeaMem Codex lifecycle hooks",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "SEAMEM_HARNESS=codex \"${PLUGIN_ROOT}/bin/seamem-run\" hook session-start",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "SEAMEM_HARNESS=codex \"${PLUGIN_ROOT}/bin/seamem-run\" hook user-prompt-submit",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "SEAMEM_HARNESS=codex \"${PLUGIN_ROOT}/bin/seamem-run\" hook stop",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

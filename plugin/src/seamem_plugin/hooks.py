@@ -282,9 +282,14 @@ def _harness_for(cfg: config.Config, transcript: Path) -> str:
     text = str(transcript).replace('\\', '/').lower()
     if '/.codex/' in text or '/codex/sessions/' in text or name.startswith('rollout-'):
         return 'codex'
+    if '/.dsh/' in text or name.endswith('.jsonl.zstd'):
+        return 'dsh'
+    configured = (cfg.harness or DEFAULT_HARNESS).lower()
+    if configured != DEFAULT_HARNESS:
+        return configured
     if '/.claude/' in text:
         return DEFAULT_HARNESS
-    return (cfg.harness or DEFAULT_HARNESS).lower()
+    return configured
 
 
 def _stored_count(store: Store, key: int) -> int:

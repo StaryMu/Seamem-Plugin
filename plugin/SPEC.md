@@ -149,15 +149,20 @@ def handle_message(message: Any) -> dict | None
 # install.py
 def install(harness: str, *, dest: str | None = None, apply: bool = False,
             no_apply: bool = False, project: str | None = None,
-            dry_run: bool = False, config: str | None = None) -> dict
+            dry_run: bool = False, config: str | None = None,
+            watch: bool = False) -> dict
 def agents_snippet(project: str | None = None, root: Path | None = None) -> str
 ```
 
-`install` is the one-command setup: it bootstraps the venv when missing (engine
-deps + tokenizer), performs the harness integration, enables the current project
-and returns three summary lines (changed, restart, undo). Live integration is the
+`install` is the one-command setup: it bootstraps the plugin-owned venv when
+missing (engine deps + tokenizer), performs the harness integration, enables the
+current project and returns three summary lines (changed, restart, undo), plus
+the Codex auto-ingest line when the harness is `codex`. Live integration is the
 default; `no_apply=True` is the `--no-apply` opt-out (sandbox only) and
-`dry_run=True` writes nothing. `apply` remains a back-compat alias.
+`dry_run=True` writes nothing. `apply` remains a back-compat alias, except that
+`install codex --watch --apply` also loads the background watch service.
+`watch=True` is Codex-only: without `apply` it writes the service definition
+under `--dest` (sandbox); with `apply` it writes and loads the live service.
 
 # lifecycle.py
 STATE_FILE = 'install-state.json'
@@ -190,6 +195,8 @@ def find_engine(plugin_root: Path) -> Path | None
   a backup, enables the current project. `AGENTS.md` is never written;
   `--print-agents-snippet` prints to stdout and writes nothing; `--no-apply`
   writes the sandbox `config.toml` + `SEAMEM-AGENTS-SNIPPET.md` only.
+  `--watch --apply` also installs and loads the background ingest service;
+  plain `--watch` writes only its sandbox copy, and `--no-watch` is the default.
 - `deepseek`: with `--config PATH` (an existing JSON or TOML file), provisions
   the venv, sets the managed `base_url` key/block in that file after a backup,
   enables the current project. Without `--config` it makes no live harness
@@ -310,6 +317,33 @@ def escape_evidence(text: str) -> str
   escapes `</seamem-memory>`, `<seamem-memory ...>` and both
   `<system-reminder>` forms in evidence; one provenance line per item.
 
+### service.py
+
+```python
+def install_service(config, plugin_root, *, harness: str = 'codex',
+                    apply: bool = True, dry_run: bool = False,
+                    dest: str | Path | None = None) -> dict
+def uninstall_service(config, plugin_root=None, *, harness: str = 'codex',
+                      dry_run: bool = False) -> dict
+def uninstall_recorded(harness: str = 'all', *, dry_run: bool = False) -> dict
+def service_path(config, harness: str = 'codex', *, system: str | None = None) -> Path
+def watch_command(plugin_root, project_root, harness: str = 'codex',
+                  interval: float = 5) -> list[str]
+```
+
+- macOS: `~/Library/LaunchAgents/com.seamem.watch.<project_hash>.plist` with
+  `ProgramArguments` = the venv python, `bin/seamem-plugin`, `watch`,
+  `--harness`, `codex`, `--interval`, `5`, `--project`, project root;
+  `RunAtLoad` and `KeepAlive` are true and stdout/stderr go under
+  `<state_dir>/logs/`. `apply=True` runs
+  `launchctl bootstrap gui/$UID <plist>`; uninstall runs `bootout`.
+- Linux: `~/.config/systemd/user/seamem-watch-<project_hash>.service` with
+  `Restart=always`; apply runs `systemctl --user daemon-reload` then
+  `enable --now`; uninstall runs `disable --now`.
+- `apply=False` writes only under `dest/` (sandbox); `dry_run=True` writes
+  nothing. Windows returns `supported=False` and writes nothing. Live service
+  items are recorded in the ledger with role `watch-service` and mode `service`.
+
 ### watcher.py
 
 ```python
@@ -320,7 +354,8 @@ def watch(config: Config, *, harness: str = 'codex', interval: float = 5.0,
           spawn: bool = True) -> dict
 ```
 
-- Codex has no Stop hook, so the watcher supplies the same pipeline: for every
+- Codex 0.131+ supplies plugin hooks; older releases and untrusted setups fall
+  back to the watcher, which supplies the same pipeline: for every
   `*.jsonl` under `<CODEX_HOME>/sessions` (recursive, newest first) read
   `Store.offset(session_key)`, call `parsers.codex.parse` incrementally, insert
   new records and persist offsets with `Store.set_offset`.
@@ -338,7 +373,7 @@ def watch(config: Config, *, harness: str = 'codex', interval: float = 5.0,
 ```python
 # parsers/__init__.py
 def for_harness(name: str) -> module
-# parsers/claude_code.py, parsers/codex.py
+# parsers/claude_code.py, parsers/codex.py, parsers/dsh.py
 def parse(path, *, byte_offset=0, line_offset=0, max_lines=4000)
     -> tuple[list[Record], int, int]
 ```
@@ -359,7 +394,7 @@ seamem-plugin build [--session ID|--all] [--force]
 seamem-plugin recall --query Q [--budget N] [--items K] [--json]
 seamem-plugin stats [--json]
 seamem-plugin install claude-code
-seamem-plugin install codex
+seamem-plugin install codex [--watch | --no-watch] [--apply]
 seamem-plugin install deepseek --config PATH
 seamem-plugin uninstall [harness] [--dry-run] [--purge-state]
 seamem-plugin doctor [--json]

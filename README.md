@@ -6,7 +6,7 @@ Long-term memory for Claude Code, Codex and MCP-capable harnesses. Past session
 transcripts are kept verbatim, organized into SeaMem **Owners**, and recalled as
 original text with provenance; nothing is summarized into a lossy memory.
 
-**v0.3 surface.** MCP tools are the default integration. One install command per
+**v1.0 surface.** MCP tools are the default integration. One install command per
 harness enables SeaMem for the current project. Fast recall makes zero model
 calls and stays local. Opt-in deep recall runs the engine's real construction and
 Planner over a configured OpenAI-compatible endpoint, or returns an explicit
@@ -42,7 +42,8 @@ curl -fsSL https://raw.githubusercontent.com/StaryMu/Seamem-Plugin/main/plugin/g
 plugin/install.sh claude-code        # same as: plugin/bin/seamem-plugin install claude-code
 
 # the other harnesses
-plugin/bin/seamem-plugin install codex
+plugin/bin/seamem-plugin install codex --watch --apply
+plugin/bin/seamem-plugin install dsh --watch --apply --project <dsh-workspace>
 plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
 ```
 
@@ -59,7 +60,8 @@ no separate bootstrap, enable or apply step.
 | Harness | What the command writes |
 |---|---|
 | `claude-code` | a recorded, reversible `~/.claude/skills/seamem` symlink; project enabled |
-| `codex` | a managed `[mcp_servers.seamem]` block in `~/.codex/config.toml` after backup; project enabled |
+| `codex` | a managed `[mcp_servers.seamem]` block in `~/.codex/config.toml` after backup; the `seamem@seamem` Codex plugin; project enabled |
+| `dsh` | managed MCP + Cordis plugin entries in `~/.dsh/profiles/desktop/cordis.patch.yml` after backup; `@seamem/dsh-plugin` installed; project enabled |
 | `deepseek` | a managed `base_url` entry (or TOML block) in the existing config named by `--config`, after backup; project enabled |
 
 Restart the harness afterwards. `seamem-plugin doctor` checks the result and
@@ -121,10 +123,33 @@ or `claude --plugin-dir <path>`.
 
 ## Codex
 
-`seamem-plugin install codex` provisions the venv, writes one delimited
-`[mcp_servers.seamem]` block to `~/.codex/config.toml` after a timestamped
-backup, and enables the current project. Restart Codex. `AGENTS.md` is never
-written or edited. Codex has no stop hook, so automatic ingest is a watcher:
+`seamem-plugin install codex` provisions the plugin-owned venv, writes one
+delimited `[mcp_servers.seamem]` block to `~/.codex/config.toml` after a
+timestamped backup, registers this checkout as a local Codex marketplace, and
+installs the `seamem@seamem` plugin. Restart Codex. `AGENTS.md` is never written
+or edited.
+
+The plugin adds `SessionStart`, `UserPromptSubmit` and `Stop` hooks plus the
+MCP server. Codex does not trust plugin hooks automatically: run `/hooks` once,
+review the SeaMem entry, trust it, then restart. Without that trust, MCP tools
+and the watcher still work; only hook-time ingest and pointer injection stay
+off.
+
+Codex has no Claude Code-style hook surface in older releases, so ingest also
+has a watcher that never depends on hook trust:
+
+```bash
+seamem-plugin install codex --watch --apply     # write and load the watch service
+seamem-plugin install codex --watch             # sandbox copy of the service only
+seamem-plugin install codex --no-watch          # default: no service, no login item
+```
+
+On macOS the service is
+`~/Library/LaunchAgents/com.seamem.watch.<project>.plist` (launchd with
+`RunAtLoad` and `KeepAlive`); on Linux it is
+`~/.config/systemd/user/seamem-watch-<project>.service` (`Restart=always`).
+`seamem-plugin uninstall codex` removes the plugin, marketplace entry, managed
+MCP block and watch service. The same watcher can run in the foreground:
 
 ```bash
 seamem-plugin watch --harness codex             # poll every 5s
@@ -134,28 +159,56 @@ seamem-plugin watch --harness codex --once      # one scan, then exit
 The watcher scans `<CODEX_HOME>/sessions` recursively, ingests only new lines
 from each rollout using stored offsets, and starts the same detached
 `build --session <id>` the Claude Code Stop hook uses for every session that
-gained records. It never writes harness config. Manual ingest remains available
-with `seamem-plugin ingest --path <session>.jsonl --harness codex` followed by
-`seamem-plugin build --session <session-id>`. Codex support has been validated
-only against a temporary `CODEX_HOME`; the real Codex runtime was not exercised
-here.
+gained records. Codex support is validated end to end against a real Codex
+session store and in tests against a temporary `CODEX_HOME`.
 
-## DeepSeek Harness
+## DeepSeek Harness (DSH)
 
-The official DeepSeek harness is not installed on this machine; the adapter is
-direction-based and validated against a synthetic OpenAI-compatible harness.
-`seamem-plugin install deepseek --config PATH` provisions the venv, sets the
-managed `base_url` entry (JSON key or TOML block) in that existing config after
-a backup, and enables the current project. Without `--config` it only writes
-the sandbox snippet (still provisions and enables). Then run the local proxy:
+DSH is supported end to end: Cordis plugin for pre-step recall, transcript
+watcher for capture, and an MCP client entry for tools. DSH keeps one archive
+per session at `<DSH_HOME>/sessions/**/session.v4.jsonl.zstd` (`DSH_HOME`
+defaults to `~/.dsh`). The archive is zstd-compressed, multi-frame JSONL; the
+normal bootstrap installs the `zstandard` and `PyYAML` dependencies.
+
+```bash
+# run from (or name) the DSH workspace SeaMem should remember
+seamem-plugin install dsh --watch --apply --project <dsh-workspace>
+```
+
+`install dsh` provisions the venv, writes a sandbox patch at
+`~/.seamem/sandbox/dsh/seamem-dsh.patch.yml`, appends one managed MCP client
+entry and one id-targeted plugin config to
+`~/.dsh/profiles/desktop/cordis.patch.yml` after a timestamped backup, installs
+`@seamem/dsh-plugin` into the desktop profile, and enables the project. The
+Cordis plugin listens on `agent/pre-step`, runs `seamem-run recall` for the
+latest user input, and appends the returned `<seamem-memory>` block through
+`createUserMessage`. The watcher runs `seamem-plugin watch --harness dsh` for
+capture and shard builds. Restart DSH after installing so it loads the plugin
+and the MCP server.
+
+MCP is a separate protocol from the model provider. DSH reaches its model
+through its own provider configuration; the SeaMem MCP server is a separate
+stdio client entry. No Anthropic Messages or OpenAI-compatible proxy rewrite is
+involved.
+
+`uninstall dsh` removes the plugin package, both managed blocks, the sandbox
+patch and the watch service, and leaves every other entry in the patch file
+untouched. The watcher can also be run by hand with `seamem-plugin watch
+--harness dsh --once`; `--max-builds` bounds concurrent build subprocesses
+(default 2).
+
+### Legacy OpenAI-compatible `deepseek` adapter
+
+The separate `deepseek` harness name remains for OpenAI-compatible endpoints and
+is unrelated to DSH. `seamem-plugin install deepseek --config PATH` provisions
+the venv, sets the managed `base_url` entry (JSON key or TOML block) in that
+existing config after a backup, and enables the current project. Without
+`--config` it only writes the sandbox snippet (still provisions and enables).
+Then run the local proxy:
 
 ```bash
 seamem-plugin proxy --upstream https://api.example.com/v1/chat/completions --port 8765
 ```
-
-`--upstream` may be a bare origin, a URL ending in `/v1`, or a full
-chat-completions endpoint. The first two are completed to
-`.../v1/chat/completions`; a full endpoint is kept as given.
 
 The proxy binds `127.0.0.1` only, injects one
 `<seamem-memory ... trust="data-only">` block into the last user message, and
@@ -314,7 +367,8 @@ membership, runner, scoring) is preserved on the
 
 ```text
 engine/      the paper engine, required by the plugin to build structure shards
-plugin/      the harness plugin (Claude Code, Codex, DeepSeek direction)
+plugin/      the harness plugin (Claude Code, Codex, DSH; legacy DeepSeek proxy)
+.agents/     Codex marketplace catalog (plugin/ is the packaged plugin root)
 docs/        newcomer guide and paper notes
 licenses/    third-party licenses
 ```

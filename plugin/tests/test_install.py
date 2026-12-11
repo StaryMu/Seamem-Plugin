@@ -178,10 +178,11 @@ class OneShotTests(SandboxCase):
 
     def test_bootstrap_failure_is_one_actionable_line(self) -> None:
         self.bootstrap.return_value = {'ok': False,
-                                       'detail': "'uv' was not found on PATH; install uv from ..."}
+                                       'detail': bootstrap.uv_missing_detail('uv')}
         with self.assertRaises(RuntimeError) as caught:
             installer.install('codex', project=str(self.project))
         self.assertIn('uv is required', str(caught.exception))
+        self.assertIn('curl -LsSf https://astral.sh/uv/install.sh | sh', str(caught.exception))
         self.assertNotIn('\n', str(caught.exception))
         self.assertFalse((self.home / '.codex').exists())
 
@@ -280,6 +281,28 @@ class OneShotTests(SandboxCase):
         with self.assertRaises(ValueError):
             installer.install('codex', config=str(self.tmp / 'x.json'))
 
+    def test_install_persists_the_harness(self) -> None:
+        for harness in ('codex', 'dsh'):
+            with self.subTest(harness=harness):
+                dest = self.tmp / f'persist-{harness}'
+                result = installer.install(harness, dest=str(dest), project=str(self.project), apply=True)
+                self.assertEqual(result['harness'], harness)
+                saved = json.loads(self.project_config().read_text(encoding='utf-8'))
+                self.assertEqual(saved.get('harness'), harness)
+
+    def test_codex_install_registers_the_codex_plugin(self) -> None:
+        repo = installer.plugin_root().parent
+        (repo / '.agents' / 'plugins').mkdir(parents=True, exist_ok=True)
+        (repo / '.agents' / 'plugins' / 'marketplace.json').write_text(
+            json.dumps({'name': 'seamem', 'plugins': []}), encoding='utf-8')
+        with mock.patch.object(installer, '_codex_binary', return_value='/usr/bin/codex'), \
+                mock.patch.object(installer, '_run_codex', return_value=(True, 'ok')) as run:
+            result = installer.install('codex', project=str(self.project))
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertIn(['/usr/bin/codex', 'plugin', 'marketplace', 'add', str(repo)], commands)
+        self.assertIn(['/usr/bin/codex', 'plugin', 'add', 'seamem@seamem'], commands)
+        self.assertTrue(any('/hooks' in note for note in result['notes']))
+
     def test_unknown_harness_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             installer.install('vscode')
@@ -335,6 +358,8 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(set(result), {'python', 'ok', 'detail'})
         self.assertFalse(result['ok'])
         self.assertIn('uv-not-installed', result['detail'])
+        self.assertIn('curl -LsSf https://astral.sh/uv/install.sh | sh', result['detail'])
+        self.assertNotIn('\n', result['detail'])
         self.assertFalse((self.plugin / '.venv').exists())
 
     def test_bootstrap_command_plan(self) -> None:
@@ -354,12 +379,13 @@ class BootstrapTests(unittest.TestCase):
             result = bootstrap.bootstrap(self.plugin, python='uv')
         self.assertTrue(result['ok'], result['detail'])
         self.assertEqual(result['python'], str(interpreter))
-        self.assertEqual(calls[0][1:4], ['venv', '--python', '3.12'])
-        self.assertEqual(calls[0][4], str(self.plugin / '.venv'))
-        self.assertIn('pip', calls[1])
-        self.assertIn('-r', calls[1])
-        self.assertIn(str(self.plugin / 'requirements.txt'), calls[1])
-        self.assertTrue(any('import tiktoken' in part for part in calls[2]))
+        self.assertEqual(calls[0][1:4], ['python', 'install', '3.12'])
+        self.assertEqual(calls[1][1:4], ['venv', '--python', '3.12'])
+        self.assertEqual(calls[1][4], str(self.plugin / '.venv'))
+        self.assertIn('pip', calls[2])
+        self.assertIn('-r', calls[2])
+        self.assertIn(str(self.plugin / 'requirements.txt'), calls[2])
+        self.assertTrue(any('import tiktoken' in part for part in calls[3]))
         self.assertTrue(interpreter.is_file())
 
     def test_bootstrap_reuses_existing_venv(self) -> None:

@@ -8,11 +8,14 @@ Every harness module exposes the same incremental reader::
 The two returned integers are the byte offset of the first byte not yet
 consumed and the number of newline-terminated lines consumed from the start of
 the file.  A final line without a trailing ``\\n`` is never consumed, so an
-in-flight write can neither be half-parsed nor parsed twice.
+in-flight write can neither be half-parsed nor parsed twice.  ``dsh`` archives
+are zstd-compressed, so that parser always returns ``byte_offset=0`` and
+advances only the decompressed line offset.
 
-Records are emitted with ``seq`` set to the absolute 0-based source-line
-index.  Records produced from one multi-block entry (text plus tool calls)
-share that index; the store orders by row id, not by ``seq``.
+For line-oriented harnesses, records are emitted with ``seq`` set to the
+absolute 0-based source-line index; ``dsh`` uses the event sequence number.
+Records produced from one multi-block entry (text plus tool calls) share that
+index; the store orders by row id, not by ``seq``.
 """
 from __future__ import annotations
 
@@ -232,7 +235,7 @@ def for_harness(name: str):
     return module
 
 
-from . import claude_code, codex  # noqa: E402  (helpers above must exist first)
+from . import claude_code, codex, dsh  # noqa: E402  (helpers above must exist first)
 
 _HARNESSES = {
     'claude': claude_code,
@@ -240,6 +243,9 @@ _HARNESSES = {
     'cc': claude_code,
     'codex': codex,
     'codex-cli': codex,
+    'dsh': dsh,
+    'deepseek': dsh,
+    'deepseek-harness': dsh,
 }
 
 __all__ = [
@@ -249,6 +255,7 @@ __all__ = [
     'codex',
     'collect_files',
     'decode_line',
+    'dsh',
     'fallback_id',
     'flatten_content',
     'for_harness',

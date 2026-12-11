@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "seamem": {
+      "type": "stdio",
+      "command": "sh",
+      "args": [
+        "-c",
+        "_P=\"${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$PWD}}\"; exec \"$_P/bin/seamem-run\" mcp"
+      ],
+      "env": {
+        "SEAMEM_HARNESS": "codex"
+      }
+    }
+  }
+}

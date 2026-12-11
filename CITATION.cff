@@ -5,7 +5,7 @@ abstract: >-
   Software accompanying "SeaMem: Structured Evidence Access for Long-Term Agent
   Memory" (arXiv:2612.13756), an ICLR 2027 submission under review.
 type: software
-version: 0.3.1
+version: 1.0.0
 license: MIT
 date-released: 2026-12-11
 authors:

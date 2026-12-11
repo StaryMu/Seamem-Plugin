@@ -31,18 +31,23 @@ plugin/install.sh claude-code        # same as: plugin/bin/seamem-plugin install
 
 # the other harnesses
 plugin/bin/seamem-plugin install codex
+plugin/bin/seamem-plugin install codex --watch --apply   # Codex 全自动摄入
 plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
+plugin/bin/seamem-plugin install dsh --watch --apply --project <dsh-workspace>
 ```
 
 本 README 其余部分中，`seamem-plugin` 是 checkout 内 `plugin/bin/seamem-plugin`（或 `plugin/bin/seamem-run`）的简称。安装器不会往 `PATH` 中添加全局命令。
 
 每条命令自成一体：首次运行准备插件 venv（引擎依赖和 o200k 分词器；`uv` 必须在 PATH 上），写入实际生效的集成（已有的共享配置文件会先备份），为当前项目启用 SeaMem，并打印变更、重启与撤销提示。没有单独的 bootstrap、enable 或 apply 步骤。
 
+运行时是隔离的：`uv` 把 Python 3.12 和全部依赖装进 `plugin/.venv`。hooks、MCP 和分片构建都用这个解释器，绝不使用用户全局 site-packages。没有 `uv` 时，`install.sh`/`get.sh` 只停在一行提示：`uv is required: install it with: curl -LsSf https://astral.sh/uv/install.sh | sh`（设置 `SEAMEM_INSTALL_UV=1` 可自动执行这条命令）。`.venv` 缺失时，`bin/seamem-run` 只对纯标准库命令（hooks、ingest、recall、MCP）回退到 `python3` 并在 stderr 警告；`build` 和 `deep` 在 `seamem-plugin bootstrap` 完成前拒绝运行。
+
 | Harness | 命令写入的内容 |
 |---|---|
 | `claude-code` | 一条有记录、可撤销的 `~/.claude/skills/seamem` 符号链接；项目已启用 |
 | `codex` | 备份后在 `~/.codex/config.toml` 中写入受管理的 `[mcp_servers.seamem]` 块；项目已启用 |
 | `deepseek` | 备份后在 `--config` 指定的现有配置中写入受管理的 `base_url` 条目（或 TOML 块）；项目已启用 |
+| `dsh` | 备份后在 `~/.dsh/profiles/desktop/cordis.patch.yml` 中写入受管理的 MCP 客户端条目，并写一份 sandbox 补丁；项目已启用 |
 
 之后重启 harness。`seamem-plugin doctor` 检查结果，`seamem-plugin uninstall <harness>` 是一条命令撤销。
 
@@ -84,11 +89,59 @@ Profile（`SEAMEM_HOOK_PROFILE` 覆盖已存储的 `hook_profile`）：
 
 ## Codex
 
-`seamem-plugin install codex` 准备 venv，在带时间戳的备份之后向 `~/.codex/config.toml` 写入一个带定界符的 `[mcp_servers.seamem]` 块，并启用当前项目。重启 Codex。`AGENTS.md` 从不写入或编辑。Codex 没有 stop hook，因此需要显式摄入：`seamem-plugin ingest --path <session>.jsonl --harness codex`，然后 `seamem-plugin build --session <session-id>`。这条路径只在临时的 `CODEX_HOME` 上验证过；本机没有运行过真实的 Codex 运行时。
+`seamem-plugin install codex` 准备插件自有 venv，在带时间戳的备份之后向 `~/.codex/config.toml` 写入一个带定界符的 `[mcp_servers.seamem]` 块，并启用当前项目。重启 Codex。`AGENTS.md` 从不写入或编辑。
 
-## DeepSeek Harness
+Codex 0.131+ 已提供插件 hooks，本 checkout 也带 `.codex-plugin`。`install codex` 会把它注册为本地 marketplace 并安装 `seamem@seamem`，提供 `SessionStart`、`UserPromptSubmit`、`Stop` 三个 hook。Codex 不会自动信任插件 hooks：首次安装后进入 `/hooks` 审核 SeaMem 条目并信任，再重启 Codex；未信任时 MCP 工具和 watcher 仍然工作。全自动摄入也可以只用 watcher：
 
-本机未安装官方 DeepSeek harness；该适配器是按接口说明编写的，并针对一个合成的 OpenAI 兼容 harness 做过验证。`seamem-plugin install deepseek --config PATH` 准备 venv，在备份后于指定的现有配置中设置受管理的 `base_url` 条目（JSON 键或 TOML 块），并启用当前项目。不带 `--config` 时，它只写 sandbox 片段（仍会准备 venv 并启用项目）。然后运行本地代理：
+```bash
+seamem-plugin install codex --watch --apply     # 写入并加载监听服务
+seamem-plugin install codex --watch             # 只写 sandbox 服务副本
+seamem-plugin install codex --no-watch          # 默认：不装服务，不产生登录项
+```
+
+macOS 上服务是 `~/Library/LaunchAgents/com.seamem.watch.<project>.plist`（launchd，`RunAtLoad` + `KeepAlive`）；Linux 上是 `~/.config/systemd/user/seamem-watch-<project>.service`（`Restart=always`）。`seamem-plugin uninstall codex` 会停止并删除它。Windows 不支持：服务返回明确错误，不写任何文件。
+
+同一个监听器也可以前台运行：
+
+```bash
+seamem-plugin watch --harness codex             # 每 5 秒轮询
+seamem-plugin watch --harness codex --once      # 扫一轮后退出
+```
+
+## DeepSeek Harness (DSH)
+
+DSH 已获得端到端支持：会话解析器、监听器与 MCP 集成。DSH 每个会话保存在
+`<DSH_HOME>/sessions/**/session.v4.jsonl.zstd`（`DSH_HOME` 默认 `~/.dsh`）。
+文件是 zstd 压缩的多帧 JSONL；正常 bootstrap 会安装 `zstandard` 和 `PyYAML` 依赖。
+
+```bash
+# 在希望 SeaMem 记住的 DSH workspace 中执行，或用 --project 指定
+seamem-plugin install dsh --watch --apply --project <dsh-workspace>
+```
+
+`install dsh` 准备 venv，写入 sandbox 补丁
+`~/.seamem/sandbox/dsh/seamem-dsh.patch.yml`，在带时间戳的备份之后向
+`~/.dsh/profiles/desktop/cordis.patch.yml` 追加一条受管理的 MCP 客户端条目，并启用当前项目。
+条目的定界符是 `# >>> seamem mcp (managed) >>>` / `# <<< seamem mcp (managed) <<<`；
+若已存在 `id: mcp-seamem` 的条目则原样保留，不重复追加。`--watch --apply` 还会加载
+launchd/systemd 监听服务，运行 `seamem-plugin watch --harness dsh` 自动构建会话。
+`install dsh --no-apply` 只写 sandbox 补丁。安装后重启 DSH 以加载 MCP server。
+
+MCP 与模型 provider 是两个独立协议。DSH 通过自己的 provider 配置访问模型；
+SeaMem MCP server 是一条独立的 stdio 客户端条目，不需要改写 Anthropic Messages
+或任何 OpenAI 兼容代理。
+
+`uninstall dsh` 只删除带标记的块（删除前先备份）、sandbox 补丁和监听服务，
+补丁文件中的其他条目保持不动。也可以手动运行监听器：
+`seamem-plugin watch --harness dsh --once`；`--max-builds` 限制并发构建子进程数（默认 2）。
+`seamem-plugin ingest --path <archive>.zstd --harness dsh` 可直接验证解析器。
+
+### 旧的 OpenAI 兼容 `deepseek` 适配器
+
+独立的 `deepseek` harness 名称仍然保留，面向 OpenAI 兼容 endpoint，与 DSH 无关。
+`seamem-plugin install deepseek --config PATH` 准备 venv，在备份后于指定的现有配置中设置
+受管理的 `base_url` 条目（JSON 键或 TOML 块），并启用当前项目。不带 `--config` 时，
+它只写 sandbox 片段（仍会准备 venv 并启用项目）。然后运行本地代理：
 
 ```bash
 seamem-plugin proxy --upstream https://api.example.com/v1/chat/completions --port 8765
@@ -105,8 +158,10 @@ seamem-plugin proxy --upstream https://api.example.com/v1/chat/completions --por
 ```
 seamem-plugin install <harness> --dry-run       # print the exact plan, write nothing
 seamem-plugin install <harness> --no-apply      # sandbox output only; no live change
-seamem-plugin install <harness> --apply         # back-compat alias; live is default
+seamem-plugin install <harness> --apply         # 兼容别名；配合 codex --watch 时加载服务
 seamem-plugin install codex --print-agents-snippet
+seamem-plugin install codex --watch --apply     # Codex 后台摄入服务
+seamem-plugin install codex --watch --dry-run   # 打印服务计划
 seamem-plugin bootstrap                         # venv + engine deps + tokenizer
 seamem-plugin enable | disable --project DIR [--dry-run]
 seamem-plugin install <harness> --dest DIR --project DIR
@@ -179,7 +234,7 @@ seamem-plugin deep --query "why did we replace redis with sqlite?" \
 - 仅本地：会话记录、索引和分片都在 `~/.seamem` 下；快速路径没有遥测、没有账户、没有网络。存储前机密信息会被替换为 `<redacted>`。见 [docs/PRIVACY.md](docs/PRIVACY.md)。
 - `forget` 删除一个会话及其记录；已构建的分片会留在磁盘上，直到被移除（构建过程不会回收它们）。
 - 深度召回为 opt-in，且只能通过 `SEAMEM_DEEP_*` 配置。没有 endpoint 时，`seamem_recall_deep` 返回明确错误，绝不会伪造 Planner 答案。配置后，它会把存储的会话文本发往该 endpoint，并返回原始证据，而不是生成的答案。
-- 不写入 `settings.json`、`AGENTS.md`、`CLAUDE.md`、`MEMORY.md` 或 `enabledPlugins`。Claude Code 侧唯一写入的路径是有记录、可撤销的 `~/.claude/skills/seamem` 符号链接；Codex/DeepSeek 的改动是备份后的块。
+- 不写入 `settings.json`、`AGENTS.md`、`CLAUDE.md`、`MEMORY.md` 或 `enabledPlugins`。Claude Code 侧唯一写入的路径是有记录、可撤销的 `~/.claude/skills/seamem` 符号链接；Codex、DeepSeek 和 DSH 的改动是备份后的块。
 
 见 [INTEGRATION.md](INTEGRATION.md)（设计契约）和 [SPEC.md](SPEC.md)（接口）。
 

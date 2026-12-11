@@ -1,15 +1,43 @@
 #!/bin/sh
-# SeaMem launcher: prefer the plugin venv, fall back to python3 on PATH.
+# SeaMem launcher: prefer the plugin-owned venv, fall back to python3 only for
+# commands that need nothing heavier than the standard library.
 set -eu
 BIN_DIR=$(CDPATH= cd -P "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$BIN_DIR")
-PY="$ROOT/.venv/bin/python"
+# Codex copies a local plugin into its cache and drops symlinks, so the copied
+# .venv cannot run.  Delegate to the checkout recorded by the installer.
+if [ -z "${SEAMEM_NO_DELEGATE:-}" ]; then
+    REAL_ROOT="${SEAMEM_PLUGIN_ROOT:-}"
+    if [ -z "$REAL_ROOT" ] && [ -f "${SEAMEM_HOME:-$HOME/.seamem}/plugin-root" ]; then
+        REAL_ROOT=$(cat "${SEAMEM_HOME:-$HOME/.seamem}/plugin-root" 2>/dev/null || true)
+    fi
+    if [ -n "$REAL_ROOT" ] && [ -x "$REAL_ROOT/bin/seamem-run" ] && [ "$REAL_ROOT" != "$ROOT" ]; then
+        exec "$REAL_ROOT/bin/seamem-run" "$@"
+    fi
+fi
+VENV_PY="$ROOT/.venv/bin/python"
+PY="$VENV_PY"
+FALLBACK=0
 if [ ! -x "$PY" ]; then
-    if command -v python3 >/dev/null 2>&1; then
-        PY=python3
-    else
-        echo "seamem-run: no $ROOT/.venv/bin/python and no python3 on PATH" >&2
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "seamem-run: no $VENV_PY and no python3 on PATH; install Python 3.12, then run: $ROOT/bin/seamem-plugin bootstrap" >&2
         exit 127
     fi
+    PY=$(command -v python3)
+    FALLBACK=1
+fi
+if [ "$FALLBACK" = 1 ]; then
+    case "${1:-}" in
+        build|deep)
+            echo "seamem-run: $VENV_PY is missing and '$1' needs the plugin virtualenv (engine dependencies)." >&2
+            echo "seamem-run: run: $ROOT/bin/seamem-plugin bootstrap" >&2
+            exit 2
+            ;;
+        *)
+            echo "seamem-run: warning: $VENV_PY is missing; using $PY. Hooks, ingest, recall and MCP work, but building shards requires: $ROOT/bin/seamem-plugin bootstrap" >&2
+            SEAMEM_FALLBACK_PYTHON=1
+            export SEAMEM_FALLBACK_PYTHON
+            ;;
+    esac
 fi
 exec "$PY" "$ROOT/bin/seamem-plugin" "$@"

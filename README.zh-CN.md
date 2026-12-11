@@ -30,7 +30,8 @@ curl -fsSL https://raw.githubusercontent.com/StaryMu/Seamem-Plugin/main/plugin/g
 plugin/install.sh claude-code        # same as: plugin/bin/seamem-plugin install claude-code
 
 # the other harnesses
-plugin/bin/seamem-plugin install codex
+plugin/bin/seamem-plugin install codex --watch --apply
+plugin/bin/seamem-plugin install dsh --watch --apply --project <dsh-workspace>
 plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
 ```
 
@@ -41,7 +42,8 @@ plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
 | Harness | 命令写入的内容 |
 |---|---|
 | `claude-code` | 一条有记录、可撤销的 `~/.claude/skills/seamem` 符号链接；项目已启用 |
-| `codex` | 备份后在 `~/.codex/config.toml` 中写入受管理的 `[mcp_servers.seamem]` 块；项目已启用 |
+| `codex` | 备份后在 `~/.codex/config.toml` 中写入受管理的 `[mcp_servers.seamem]` 块；安装 `seamem@seamem` Codex 插件；项目已启用 |
+| `dsh` | 备份后在 `~/.dsh/profiles/desktop/cordis.patch.yml` 写入受管理的 MCP + Cordis 插件条目；安装 `@seamem/dsh-plugin`；项目已启用 |
 | `deepseek` | 备份后在 `--config` 指定的现有配置中写入受管理的 `base_url` 条目（或 TOML 块）；项目已启用 |
 
 之后重启 harness。`seamem-plugin doctor` 检查结果，`seamem-plugin uninstall <harness>` 是一条命令撤销。
@@ -84,17 +86,49 @@ Profile（`SEAMEM_HOOK_PROFILE` 覆盖已存储的 `hook_profile`）：
 
 ## Codex
 
-`seamem-plugin install codex` 准备 venv，在带时间戳的备份之后向 `~/.codex/config.toml` 写入一个带定界符的 `[mcp_servers.seamem]` 块，并启用当前项目。重启 Codex。`AGENTS.md` 从不写入或编辑。Codex 没有 stop hook，因此需要显式摄入：`seamem-plugin ingest --path <session>.jsonl --harness codex`，然后 `seamem-plugin build --session <session-id>`。这条路径只在临时的 `CODEX_HOME` 上验证过；本机没有运行过真实的 Codex 运行时。
+`seamem-plugin install codex` 准备插件自有 venv，在带时间戳的备份之后向 `~/.codex/config.toml` 写入一个带定界符的 `[mcp_servers.seamem]` 块，把本 checkout 注册为本地 Codex marketplace，并安装 `seamem@seamem` 插件。重启 Codex。`AGENTS.md` 从不写入或编辑。
 
-## DeepSeek Harness
+插件提供 `SessionStart`、`UserPromptSubmit`、`Stop` 三个 hook 和 MCP server。Codex 不会自动信任插件 hooks：首次安装后进入 `/hooks`，审核 SeaMem 条目并信任，然后重启。未信任时 MCP 工具和 watcher 仍然工作，只是 hook 侧的摄入和指针注入不生效。
 
-本机未安装官方 DeepSeek harness；该适配器是按接口说明编写的，并针对一个合成的 OpenAI 兼容 harness 做过验证。`seamem-plugin install deepseek --config PATH` 准备 venv，在备份后于指定的现有配置中设置受管理的 `base_url` 条目（JSON 键或 TOML 块），并启用当前项目。不带 `--config` 时，它只写 sandbox 片段（仍会准备 venv 并启用项目）。然后运行本地代理：
+旧版 Codex 没有这种 hook 面，因此摄入还有一条不依赖 hook 信任的 watcher 路径：
+
+```bash
+seamem-plugin install codex --watch --apply     # 写入并加载监听服务
+seamem-plugin install codex --watch             # 只写 sandbox 服务副本
+seamem-plugin install codex --no-watch          # 默认：不装服务，不产生登录项
+```
+
+macOS 上服务是 `~/Library/LaunchAgents/com.seamem.watch.<project>.plist`（launchd，`RunAtLoad` + `KeepAlive`）；Linux 上是 `~/.config/systemd/user/seamem-watch-<project>.service`（`Restart=always`）。`seamem-plugin uninstall codex` 会移除插件、marketplace 条目、受管理的 MCP 块和监听服务。同一个监听器也可以前台运行：
+
+```bash
+seamem-plugin watch --harness codex             # 每 5 秒轮询
+seamem-plugin watch --harness codex --once      # 扫一轮后退出
+```
+
+watcher 递归扫描 `<CODEX_HOME>/sessions`，按已存偏移只摄入每个 rollout 的新行，并对每个新增记录的 session 启动和 Claude Code Stop hook 相同的分离式 `build --session <id>`。Codex 适配已在真实 Codex 会话库上端到端验证，并在测试里用临时 `CODEX_HOME` 覆盖。
+
+## DeepSeek Harness (DSH)
+
+DSH 已获得端到端支持：Cordis 插件负责 `agent/pre-step` 召回，watcher 负责捕获，MCP client 条目负责工具面。DSH 每个会话保存在 `<DSH_HOME>/sessions/**/session.v4.jsonl.zstd`（`DSH_HOME` 默认 `~/.dsh`）。文件是 zstd 压缩的多帧 JSONL；正常 bootstrap 会安装 `zstandard` 和 `PyYAML` 依赖。
+
+```bash
+# 在希望 SeaMem 记住的 DSH workspace 中执行，或用 --project 指定
+seamem-plugin install dsh --watch --apply --project <dsh-workspace>
+```
+
+`install dsh` 准备 venv，写入 sandbox 补丁 `~/.seamem/sandbox/dsh/seamem-dsh.patch.yml`，在带时间戳的备份之后向 `~/.dsh/profiles/desktop/cordis.patch.yml` 追加一条受管理的 MCP client 条目和一条按 id 覆盖的插件配置，把 `@seamem/dsh-plugin` 安装进 desktop profile，并启用当前项目。Cordis 插件监听 `agent/pre-step`，对最新用户输入运行 `seamem-run recall`，并通过 `createUserMessage` 追加上返回的 `<seamem-memory>` 块。watcher 运行 `seamem-plugin watch --harness dsh` 做捕获和分片构建。安装后重启 DSH，让它加载插件和 MCP server。
+
+MCP 与模型 provider 是两个独立协议。DSH 通过自己的 provider 配置访问模型；SeaMem MCP server 是独立的 stdio client 条目，不涉及 Anthropic Messages 或 OpenAI 兼容代理改写。
+
+`uninstall dsh` 会移除插件包、两个受管理块、sandbox 补丁和监听服务，并保留补丁文件中的其他条目。watcher 也可以手动运行 `seamem-plugin watch --harness dsh --once`；`--max-builds` 限制并发构建子进程数（默认 2）。
+
+### 旧的 OpenAI 兼容 `deepseek` 适配
+
+`deepseek` 这个 harness 名保留给 OpenAI 兼容 endpoint，与 DSH 无关。`seamem-plugin install deepseek --config PATH` 准备 venv，在备份后于指定的现有配置中设置受管理的 `base_url` 条目（JSON 键或 TOML 块），并启用当前项目。不带 `--config` 时，它只写 sandbox 片段（仍会准备 venv 并启用项目）。然后运行本地代理：
 
 ```bash
 seamem-plugin proxy --upstream https://api.example.com/v1/chat/completions --port 8765
 ```
-
-`--upstream` 可以是仅含 origin 的地址、以 `/v1` 结尾的 URL，或完整的 chat-completions endpoint。前两种会补全为 `.../v1/chat/completions`；完整 endpoint 按原样保留。
 
 代理只绑定 `127.0.0.1`，向最后一条 user 消息注入一个 `<seamem-memory ... trust="data-only">` 块，并把上游响应原样流式转发。`X-Seamem-Bypass: 1` 会原样透传请求。`SEAMEM_PROXY_INGEST=1` 可选地把脱敏后的请求/响应对记录为摄入输入；`Authorization` 头从不记录。
 

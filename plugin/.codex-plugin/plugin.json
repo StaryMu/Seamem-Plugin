@@ -1,0 +1,30 @@
+{
+  "name": "seamem",
+  "version": "1.0.0",
+  "description": "Evidence-first long-term memory for coding agents, from the SeaMem project.",
+  "author": {
+    "name": "SeaMem contributors"
+  },
+  "homepage": "https://github.com/StaryMu/Seamem-Plugin",
+  "repository": "https://github.com/StaryMu/Seamem-Plugin",
+  "license": "MIT",
+  "keywords": ["memory", "recall", "seamem", "mcp", "hooks", "codex"],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.codex.json",
+  "hooks": "./hooks/codex-hooks.json",
+  "interface": {
+    "displayName": "SeaMem",
+    "shortDescription": "Recall original passages from past coding sessions.",
+    "longDescription": "SeaMem ingests Codex session rollouts into a local evidence store, exposes fast structure-backed recall over MCP, and uses Codex lifecycle hooks for session context and stop-time ingest.",
+    "developerName": "SeaMem contributors",
+    "category": "Productivity",
+    "capabilities": ["Read", "Write"],
+    "websiteURL": "https://github.com/StaryMu/Seamem-Plugin",
+    "defaultPrompt": [
+      "Search past sessions for the decision we made about this module.",
+      "What did we try last time this error appeared?",
+      "Remember this project convention for future sessions."
+    ],
+    "brandColor": "#1F6FEB"
+  }
+}

@@ -25,7 +25,7 @@
 
 论文代码在 MemoryAgentBench 上构建和查询记忆。它不会把自己安装进 harness，也不会决定 harness 何时该看到记忆。新增的一层是 `plugin/`：
 
-- 一个面向 Claude Code 的插件外壳（hooks、MCP server、`recall` skill、一条命令的安装器），以及面向 Claude Code、Codex 和 DeepSeek 的薄适配器；每个适配器只写入有记录、可撤销的集成；
+- 一个面向 Claude Code 的插件外壳（hooks、MCP server、`recall` skill、一条命令的安装器），以及面向 Claude Code、Codex、DeepSeek 和 DeepSeek Harness (DSH) 的薄适配器；每个适配器只写入有记录、可撤销的集成；
 - 四个 MCP 工具作为默认接口面：`seamem_search`、`seamem_recall_deep`、`seamem_remember`、`seamem_stats`；
 - 带 profile 的可选 hooks（`off`、`minimal`、`standard`、`full`）、按项目的 opt-in，以及所有未安装项目中的静默行为；
 - 一条 0 次模型调用的快速路径：会话摄入、不带 claims 的 0 次调用 `FusionMemory.ingest`、`structure_owners.build()`，然后在 Owner 节点上跑带时效和类型权重的 BM25；
@@ -51,11 +51,11 @@
 
 ### 工程检查
 
-本次 checkout 中的插件测试套件于 2026-12-11 运行了 237 个测试，按设计跳过 3 个，结果为 `OK`。跳过是显式的 opt-in 或环境条件跳过，不是静默通过。
+本次 checkout 中的插件测试套件于 2026-12-11 运行了 297 个测试，跳过 5 个，结果为 `OK`。跳过是显式的 opt-in 或环境条件跳过，不是静默通过。
 
 - `plugin/tests/test_package_smoke.py` 启动真实的启动器 `plugin/bin/seamem-run mcp`，检查 MCP 握手、四个工具名和 JSON manifest。
 - `plugin/tests/test_integration.py` 驱动会话摄入、分片构建和结构化召回，然后断言返回了原句、且没有返回思考文本。渲染测试断言 `session=... ref=...` 头。
-- 安装器测试在临时的 `HOME` 和 `SEAMEM_HOME` 中运行，网络 bootstrap 被 mock。它们断言每条计划路径都留在临时目录树内、卸载只删除有记录的项、Codex 配置恢复到原始字节。真实的网络 bootstrap 未被执行。
+- 安装器测试在临时的 `HOME` 和 `SEAMEM_HOME` 中运行，网络 bootstrap 被 mock。它们断言每条计划路径都留在临时目录树内、卸载只删除有记录的项、Codex 配置和 DSH YAML 补丁恢复到原始字节。DSH 监听与安装测试在临时 `DSH_HOME` 中使用合成的 zstd 会话。真实的网络 bootstrap 未被执行。
 - CI 安装固定版本的引擎依赖；若引擎集成测试被跳过，CI 会失败。
 
 ### 记忆夹具
@@ -113,7 +113,7 @@
 - q1，"why did we replace redis with sqlite"：原生组拒答，说 "no record, I won't invent one"；插件答出了三个原因。
 - q6，"why not asyncio"：在更早的单次运行中，原生组耗尽 11 轮；换成更锐化的指针后，默认 `minimal` profile 在调用 `seamem_search` 之后 5 轮答出；在 `full` 证据注入下，同一问题在干净运行中 1 轮答出。
 
-可逆性是设计的一部分。`seamem-plugin uninstall <harness>` 只删除账本中有记录的项，并保留备份。测试断言 Codex 配置恢复到原始字节、Claude Code skill 符号链接被移除、`AGENTS.md` 从不被写入。不写入 `settings.json`、`CLAUDE.md`、`MEMORY.md` 或 `enabledPlugins`。
+可逆性是设计的一部分。`seamem-plugin uninstall <harness>` 只删除账本中有记录的项，并保留备份。测试断言 Codex 配置和 DSH YAML 补丁恢复到原始字节、Claude Code skill 符号链接被移除、`AGENTS.md` 从不被写入。不写入 `settings.json`、`CLAUDE.md`、`MEMORY.md` 或 `enabledPlugins`。
 
 插件不是摘要器。它返回带 `session=... ref=...` 出处的原文，记忆不相关时什么也不返回。它不编造记忆，深度路径返回的是 Planner 的证据包，而不是生成的答案。
 
@@ -121,8 +121,8 @@
 
 ### 要求
 
-- Python 3.12 和 `PATH` 上的 `uv`，以及用于远程一行命令的 `git`。
-- macOS 或 Linux。暂不支持 Windows：启动器是 POSIX shell。
+- Python 3.12 和 `PATH` 上的 `uv`，以及用于远程一行命令的 `git`。安装器会执行 `uv python install 3.12` 和 `uv venv`，把所有依赖装进 `plugin/.venv`，不使用全局 Python 包。没有 `uv` 时安装会停在：`uv is required: install it with: curl -LsSf https://astral.sh/uv/install.sh | sh`（设置 `SEAMEM_INSTALL_UV=1` 可自动执行）。
+- macOS 或 Linux。暂不支持 Windows：启动器是 POSIX shell，监听服务只支持 launchd/systemd。
 - 首次运行会下载引擎依赖和 `o200k` 分词器。之后快速路径完全本地。深度召回和代理是 opt-in，需要一个 OpenAI 兼容 endpoint。
 
 ### 每个 harness 一条命令
@@ -136,7 +136,9 @@ curl -fsSL https://raw.githubusercontent.com/StaryMu/Seamem-Plugin/main/plugin/g
 # from a checkout
 plugin/install.sh claude-code        # or: plugin/bin/seamem-plugin install claude-code
 plugin/bin/seamem-plugin install codex
+plugin/bin/seamem-plugin install codex --watch --apply   # Codex full-auto ingest
 plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
+plugin/bin/seamem-plugin install dsh --watch --apply --project <dsh-workspace>
 ```
 
 下文的 `seamem-plugin` 是 checkout 内 `plugin/bin/seamem-plugin` 的简称。安装器不会往 `PATH` 中添加全局命令。
@@ -144,10 +146,13 @@ plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
 | Harness | 命令写入的内容 |
 |---|---|
 | `claude-code` | 一条有记录、可撤销的 `~/.claude/skills/seamem` 符号链接；项目已启用 |
-| `codex` | 备份后在 `~/.codex/config.toml` 中写入受管理的 `[mcp_servers.seamem]` 块；项目已启用 |
+| `codex` | 备份后在 `~/.codex/config.toml` 中写入受管理的 `[mcp_servers.seamem]` 块；安装 `seamem@seamem` Codex 插件；项目已启用。加 `--watch --apply` 可安装 launchd/systemd 摄入服务 |
 | `deepseek` | 备份后在 `--config` 指定的配置中写入受管理的 `base_url` 条目（或 TOML 块）；项目已启用 |
+| `dsh` | 备份后在 `~/.dsh/profiles/desktop/cordis.patch.yml` 中写入受管理的 MCP 和 Cordis 插件条目；安装 `@seamem/dsh-plugin`；项目已启用。加 `--watch --apply` 可安装 launchd/systemd 摄入服务 |
 
-之后重启 harness。Codex 没有 Stop hook：运行 `seamem-plugin watch --harness codex` 轮询 `~/.codex/sessions`，自动增量摄入并构建分片；也可以显式摄入：`seamem-plugin ingest --path <session>.jsonl --harness codex`，然后 `seamem-plugin build --session <session-id>`。
+之后重启 harness。Codex 0.131+ 提供插件 hooks：`install codex` 还会安装 `seamem@seamem` 插件，通过 `SessionStart`、`UserPromptSubmit`、`Stop` 做指针注入和结束时摄入。Codex 不会自动信任插件 hooks，首次进入 `/hooks` 信任 SeaMem。watcher 仍是不依赖信任、兼容旧版 Codex 的路径：`install codex --watch --apply` 会写入并加载 macOS 的 `com.seamem.watch.<project>.plist` 或 Linux 的 `seamem-watch-<project>.service`，运行 `seamem-plugin watch --harness codex`，轮询 `~/.codex/sessions`，自动增量摄入并构建分片。`install codex --watch` 只写服务的 sandbox 副本；普通 `install codex` 不装服务。`uninstall codex` 会移除插件、marketplace 条目、受管理 MCP 块和服务。Windows 不支持。
+
+`install dsh --watch --apply --project <dsh-workspace>` 会把 `@seamem/dsh-plugin` 安装进 desktop profile，并写入受管理的 MCP 与 Cordis 插件条目。插件监听 `agent/pre-step`，运行 `seamem-run recall`，并通过 `createUserMessage` 追加 `<seamem-memory>` 块；watcher（与 Codex 同形，哈希按 harness 区分）轮询 `<DSH_HOME>/sessions/**/session.v4.jsonl.zstd` 做捕获。`--max-builds` 限制并发构建数（默认 2）。MCP 与 DSH 的模型 provider 是两个独立协议，不需要改写代理。安装后重启 DSH。
 
 ### 工具与生命周期
 
@@ -158,7 +163,7 @@ plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
 | `seamem_remember` | 在凭据脱敏后，把一条持久笔记存入项目的证据库。 |
 | `seamem_stats` | 会话、记录、笔记、分片和大小计数。 |
 
-`seamem-plugin doctor` 检查安装。`seamem-plugin uninstall <harness>` 是一条命令撤销。`seamem-plugin install <harness> --dry-run` 打印确切计划，不写任何东西。
+`seamem-plugin doctor [--harness dsh]` 检查安装并报告 DSH 补丁路径。`seamem-plugin uninstall <harness>` 是一条命令撤销，同时会停止并删除该 harness 的监听服务。`seamem-plugin install <harness> --dry-run` 打印确切计划，不写任何东西。
 
 深度召回只能通过 `SEAMEM_DEEP_BASE_URL`、`SEAMEM_DEEP_API_KEY` 和 `SEAMEM_DEEP_MODEL` 配置，可加预算参数（`--budget-calls`、`--budget-usd`）。它只在模拟后端上测试过。没有 endpoint 时返回明确错误，绝不伪造答案。
 

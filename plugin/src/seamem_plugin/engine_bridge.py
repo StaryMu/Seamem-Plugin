@@ -34,6 +34,7 @@ ENGINE_VERSION_ENV = 'SEAMEM_ENGINE_VERSION'
 TIKTOKEN_ENV = 'TIKTOKEN_CACHE_DIR'
 TIKTOKEN_OVERRIDE_ENV = 'SEAMEM_TIKTOKEN_CACHE'
 FUSION_CONFIG_ENV = 'SEAMEM_FUSION_CONFIG'
+FALLBACK_ENV = 'SEAMEM_FALLBACK_PYTHON'
 _ENGINE_FILES = ('bridge/stage_query_bridge.py', 'structure/structure_owners.py',
                  'harness/kernels.py', 'fusion/adapters.py')
 _BLOB_NAME = re.compile(r'[0-9a-f]{40,64}')
@@ -45,15 +46,9 @@ class EngineUnavailable(RuntimeError):
     """The SeaMem engine tree cannot be located, imported or executed."""
 
 
-class _Engine(NamedTuple):
-    root: Path
-    modules: Any
-    contracts: Any
-    runtime: Any
-    structure_owners: Any
-    kernels: Any
-    backend_bridge: Any
-    accounting_bridge: Any
+_Engine = NamedTuple('_Engine', [('root', Path), ('modules', Any), ('contracts', Any),
+                                 ('runtime', Any), ('structure_owners', Any), ('kernels', Any),
+                                 ('backend_bridge', Any), ('accounting_bridge', Any)])
 
 
 class _ZeroCallBackend:
@@ -91,6 +86,9 @@ def _engine_dir(root: str | Path) -> Path | None:
 
 
 def _resolve_engine(plugin_root: Path | None) -> Path:
+    if os.environ.get(FALLBACK_ENV) == '1':
+        raise EngineUnavailable('the SeaMem launcher fell back to system python3; '
+                                'run `bin/seamem-plugin bootstrap` and retry')
     root = engine_root(plugin_root)
     if root is None:
         raise EngineUnavailable(

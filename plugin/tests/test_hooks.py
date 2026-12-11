@@ -88,6 +88,22 @@ class HookTestCase(unittest.TestCase):
             connection.close()
 
 
+class HarnessDetectionTests(HookTestCase):
+    def test_explicit_codex_config_wins_over_an_incidental_claude_path(self) -> None:
+        cfg = config.load(self.project, 'codex')
+        transcript = self.project / '.claude' / 'rollout-2026.jsonl'
+        transcript.parent.mkdir()
+        transcript.write_text('', encoding='utf-8')
+        self.assertEqual(hooks._harness_for(cfg, transcript), 'codex')
+
+    def test_explicit_dsh_config_wins_over_an_incidental_claude_path(self) -> None:
+        cfg = config.load(self.project, 'dsh')
+        transcript = self.project / '.claude' / 'session.v4.jsonl.zstd'
+        transcript.parent.mkdir()
+        transcript.write_bytes(b'')
+        self.assertEqual(hooks._harness_for(cfg, transcript), 'dsh')
+
+
 class SkipAndIngestTests(HookTestCase):
     def test_slash_short_and_unknown_events_are_empty(self) -> None:
         prompt = 'this prompt is definitely longer than the minimum'

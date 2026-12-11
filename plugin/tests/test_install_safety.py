@@ -117,7 +117,8 @@ class NonDestructiveInstallTests(unittest.TestCase):
         sentinel = codex / 'instructions.md'
         sentinel.write_text('user instructions\n', encoding='utf-8')
 
-        install.install('codex')
+        with mock.patch.object(install, 'install_codex_plugin', return_value='plugin: mocked'):
+            install.install('codex')
 
         self.assertFalse((codex / 'AGENTS.md').exists())
         self.assertFalse((codex / 'AGENTS.zh-CN.md').exists())

@@ -25,7 +25,7 @@ The paper is **SeaMem: Structured Evidence Access for Long-Term Agent Memory** b
 
 The paper code builds and queries memory on MemoryAgentBench. It does not install itself into a harness or decide when a harness should see memory. The new layer is `plugin/`:
 
-- a plugin shell for Claude Code (hooks, MCP server, `recall` skill, one-command installer) and thin adapters for Claude Code, Codex and DeepSeek, each writing only a recorded, reversible integration;
+- a plugin shell for Claude Code (hooks, MCP server, `recall` skill, one-command installer) and thin adapters for Claude Code, Codex, DeepSeek and DeepSeek Harness (DSH), each writing only a recorded, reversible integration;
 - four MCP tools as the default surface: `seamem_search`, `seamem_recall_deep`, `seamem_remember`, `seamem_stats`;
 - opt-in hooks with profiles (`off`, `minimal`, `standard`, `full`), a per-project opt-in, and inert behavior in every project not installed;
 - a 0-model-call fast path: transcript ingest, 0-call `FusionMemory.ingest` with no claims, `structure_owners.build()`, then BM25 over Owner nodes with recency and kind weights;
@@ -51,11 +51,11 @@ Only measured numbers are below. None is a leaderboard result, and none should b
 
 ### Engineering checks
 
-The plugin suite in this checkout ran 237 tests with 3 skipped by design, `OK`, on 2026-12-11. The skips are explicit opt-in or environment-condition skips, not silent passes.
+The plugin suite in this checkout ran 297 tests with 5 skipped, `OK`, on 2026-12-11. The skips are explicit opt-in or environment-condition skips, not silent passes.
 
 - `plugin/tests/test_package_smoke.py` starts the real launcher, `plugin/bin/seamem-run mcp`, and checks the MCP handshake, the four tool names and the JSON manifests.
 - `plugin/tests/test_integration.py` drives transcript ingest, shard build and structured recall, then asserts that the original sentence is returned and that thinking text is not. The render tests assert the `session=... ref=...` header.
-- Installer tests run in a temporary `HOME` and `SEAMEM_HOME` with the network bootstrap mocked. They assert that every planned path stays inside the temp tree, that uninstall removes only recorded items, and that the Codex config returns to its original bytes. The real network bootstrap is not exercised.
+- Installer tests run in a temporary `HOME` and `SEAMEM_HOME` with the network bootstrap mocked. They assert that every planned path stays inside the temp tree, that uninstall removes only recorded items, and that the Codex config and the DSH YAML patch return to their original bytes. DSH watch and install tests use a synthetic zstd session in a temporary `DSH_HOME`. The real network bootstrap is not exercised.
 - CI installs the pinned engine dependencies and fails if the engine integration test skips.
 
 ### The memory fixture
@@ -113,7 +113,7 @@ Concrete before and after:
 - q1, "why did we replace redis with sqlite": native refused with "no record, I won't invent one"; the plugin answered with the three reasons.
 - q6, "why not asyncio": in the earlier single run native exhausted 11 turns; with the sharpened pointer the default `minimal` profile answered in 5 turns after calling `seamem_search`; with `full` evidence injection the same question was answered in 1 turn in the clean run.
 
-Reversibility is part of the design. `seamem-plugin uninstall <harness>` removes only ledger-recorded items and keeps backups. Tests assert the Codex config returns to its original bytes, the Claude Code skill symlink is removed, and `AGENTS.md` is never written. There are no writes to `settings.json`, `CLAUDE.md`, `MEMORY.md` or `enabledPlugins`.
+Reversibility is part of the design. `seamem-plugin uninstall <harness>` removes only ledger-recorded items and keeps backups. Tests assert the Codex config and the DSH YAML patch return to their original bytes, the Claude Code skill symlink is removed, and `AGENTS.md` is never written. There are no writes to `settings.json`, `CLAUDE.md`, `MEMORY.md` or `enabledPlugins`.
 
 The plugin is not a summarizer. It returns original text with `session=... ref=...` provenance, and it returns nothing when the memory is irrelevant. It does not invent a memory, and the deep path returns the Planner's evidence packet rather than a generated answer.
 
@@ -121,8 +121,8 @@ The plugin is not a summarizer. It returns original text with `session=... ref=.
 
 ### Requirements
 
-- Python 3.12 and `uv` on `PATH`, plus `git` for the remote one-liner.
-- macOS or Linux. Windows is not supported yet: the launchers are POSIX shell.
+- Python 3.12 and `uv` on `PATH`, plus `git` for the remote one-liner. The installer runs `uv python install 3.12` and `uv venv`, then installs every dependency into `plugin/.venv`; no global Python packages are used. Without `uv`, install stops with `uv is required: install it with: curl -LsSf https://astral.sh/uv/install.sh | sh` (`SEAMEM_INSTALL_UV=1` runs it automatically).
+- macOS or Linux. Windows is not supported yet: the launchers are POSIX shell and the watch service is launchd/systemd only.
 - The first run downloads the engine dependencies and the `o200k` tokenizer. The fast path is local after that. Deep recall and the proxy are opt-in and need an OpenAI-compatible endpoint.
 
 ### One command per harness
@@ -136,7 +136,9 @@ curl -fsSL https://raw.githubusercontent.com/StaryMu/Seamem-Plugin/main/plugin/g
 # from a checkout
 plugin/install.sh claude-code        # or: plugin/bin/seamem-plugin install claude-code
 plugin/bin/seamem-plugin install codex
+plugin/bin/seamem-plugin install codex --watch --apply   # full-auto Codex ingest
 plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
+plugin/bin/seamem-plugin install dsh --watch --apply --project <dsh-workspace>
 ```
 
 `seamem-plugin` below is shorthand for `plugin/bin/seamem-plugin` in a checkout. The installer does not add a global command to `PATH`.
@@ -144,10 +146,13 @@ plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
 | Harness | What the command writes |
 |---|---|
 | `claude-code` | a recorded, reversible `~/.claude/skills/seamem` symlink; project enabled |
-| `codex` | a managed `[mcp_servers.seamem]` block in `~/.codex/config.toml` after a backup; project enabled |
+| `codex` | a managed `[mcp_servers.seamem]` block in `~/.codex/config.toml` after a backup; the `seamem@seamem` Codex plugin; project enabled. Add `--watch --apply` for a launchd/systemd ingest service |
 | `deepseek` | a managed `base_url` entry (or TOML block) in the config named by `--config`, after a backup; project enabled |
+| `dsh` | managed MCP and Cordis plugin entries in `~/.dsh/profiles/desktop/cordis.patch.yml` after a backup; `@seamem/dsh-plugin` installed; project enabled. Add `--watch --apply` for a launchd/systemd ingest service |
 
-Restart the harness afterwards. For Codex there is no Stop hook: run `seamem-plugin watch --harness codex` to poll `~/.codex/sessions`, ingest new records and build shards automatically; or ingest explicitly with `seamem-plugin ingest --path <session>.jsonl --harness codex`, then `seamem-plugin build --session <session-id>`.
+Restart the harness afterwards. Codex 0.131+ has plugin hooks: `install codex` also installs the `seamem@seamem` plugin, whose `SessionStart`, `UserPromptSubmit` and `Stop` hooks provide pointer injection and stop-time ingest. Codex does not trust plugin hooks automatically; run `/hooks` once and trust SeaMem. The watcher remains the no-trust, older-Codex path: `install codex --watch --apply` writes and loads a `com.seamem.watch.<project>.plist` LaunchAgent on macOS, or a `seamem-watch-<project>.service` systemd user unit on Linux. It runs `seamem-plugin watch --harness codex`, which polls `~/.codex/sessions`, ingests new records and builds shards automatically. `install codex --watch` writes only a sandbox copy; plain `install codex` installs no service. `uninstall codex` removes the plugin, marketplace entry, managed MCP block and service. Windows is unsupported.
+
+`install dsh --watch --apply --project <dsh-workspace>` installs `@seamem/dsh-plugin` into the desktop profile and writes managed MCP and Cordis plugin entries. The plugin listens on `agent/pre-step`, runs `seamem-run recall` and appends the `<seamem-memory>` block through `createUserMessage`; the watcher (same service shape as Codex, harness-specific hash) polls `<DSH_HOME>/sessions/**/session.v4.jsonl.zstd` for capture. `--max-builds` caps concurrent builds (default 2). MCP is a separate protocol from DSH's model provider, so no proxy rewrite is needed. Restart DSH after install.
 
 ### Tools and lifecycle
 
@@ -158,7 +163,7 @@ Restart the harness afterwards. For Codex there is no Stop hook: run `seamem-plu
 | `seamem_remember` | Store a durable note after credential redaction in the project's evidence store. |
 | `seamem_stats` | Session, record, note, shard and size counts. |
 
-`seamem-plugin doctor` checks the install. `seamem-plugin uninstall <harness>` is the one-command undo. `seamem-plugin install <harness> --dry-run` prints the exact plan and writes nothing.
+`seamem-plugin doctor [--harness dsh]` checks the install and reports the DSH patch path. `seamem-plugin uninstall <harness>` is the one-command undo and also stops and removes that harness's watch service. `seamem-plugin install <harness> --dry-run` prints the exact plan and writes nothing.
 
 Deep recall is configured only through `SEAMEM_DEEP_BASE_URL`, `SEAMEM_DEEP_API_KEY` and `SEAMEM_DEEP_MODEL`, with optional budget flags (`--budget-calls`, `--budget-usd`). It has been tested with a fake backend only. Without an endpoint it returns an explicit error, never a fabricated answer.
 

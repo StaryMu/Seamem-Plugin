@@ -1,10 +1,20 @@
-"""Automatic Codex ingest: poll rollout files, insert records, build sessions.
+"""Automatic transcript ingest: poll session files, insert records, build.
 
-Codex has no Stop hook, so this watcher supplies the same pipeline the Claude
-Code hook runs: incremental parse from stored offsets, insert, then one detached
-``build --session`` per session that gained records. It imports neither the
-engine nor anything heavier than the standard library; harness config files are
+Claude Code has a Stop hook; Codex and DeepSeek Harness (DSH) have no such
+hook, so this watcher supplies the same pipeline the hook runs: incremental
+parse from stored offsets, insert, then one detached ``build --session`` per
+session that gained records. It imports neither the engine nor anything heavier
+than the standard library plus the transcript parser; harness config files are
 never touched.
+
+Codex rollouts are plain ``<CODEX_HOME>/sessions/**/*.jsonl``. DSH archives are
+zstd-compressed ``<DSH_HOME>/sessions/**/session.v4.jsonl.zstd``; compressed
+byte offsets are meaningless for them, so only the decompressed line offset is
+persisted.
+
+Build subprocesses are capped by ``max_builds`` (default 2). A first run can
+discover dozens of sessions; without the cap it would start one detached build
+per session at once.
 """
 from __future__ import annotations
 
@@ -28,6 +38,11 @@ MAX_WINDOWS = 16
 WINDOW_LINES = 4000
 HINT_LINES = 50
 DEFAULT_HARNESS = 'codex'
+DEFAULT_MAX_BUILDS = 2
+BUILD_SLOT_WAIT = 0.2
+BUILD_SLOT_ATTEMPTS = 25  # bounded: about five seconds per queued build
+_PATTERNS = {'codex': '*.jsonl', 'dsh': 'session.v4.jsonl.zstd'}
+_DSH_ALIASES = frozenset({'dsh', 'deepseek', 'deepseek-harness'})
 
 
 def codex_home() -> Path:
@@ -36,38 +51,65 @@ def codex_home() -> Path:
     return Path(override).expanduser() if override else Path.home() / '.codex'
 
 
-def scan_sessions(codex_home: str | Path) -> list[Path]:
-    """Every ``*.jsonl`` under ``<codex_home>/sessions``, newest first."""
-    base = Path(codex_home).expanduser() / 'sessions'
+def dsh_home() -> Path:
+    """``$DSH_HOME`` when set, else ``~/.dsh``."""
+    override = (os.environ.get('DSH_HOME') or '').strip()
+    return Path(override).expanduser() if override else Path.home() / '.dsh'
+
+
+def _normalise(harness: str | None) -> str:
+    key = (harness or DEFAULT_HARNESS).strip().lower().replace('_', '-')
+    return 'dsh' if key in _DSH_ALIASES else key
+
+
+def _harness_home(harness: str) -> Path:
+    return dsh_home() if _normalise(harness) == 'dsh' else codex_home()
+
+
+def scan_sessions(home: str | Path, harness: str = DEFAULT_HARNESS) -> list[Path]:
+    """Session files for ``harness`` under ``<home>/sessions``, newest first."""
+    base = Path(home).expanduser() / 'sessions'
     if not base.is_dir():
         return []
-    files = [path for path in base.rglob('*.jsonl') if path.is_file()]
+    pattern = _PATTERNS.get(_normalise(harness), '*.jsonl')
+    files = [path for path in base.rglob(pattern) if path.is_file()]
     return sorted(files, key=lambda path: (-_mtime(path), str(path)))
 
 
 def watch(config: config.Config, *, harness: str = DEFAULT_HARNESS,
           interval: float = 5.0, once: bool = False,
-          max_cycles: int | None = None, spawn: bool = True) -> dict[str, Any]:
-    """Poll Codex sessions until ``once``/``max_cycles`` or forever.
+          max_cycles: int | None = None, spawn: bool = True,
+          max_builds: int = DEFAULT_MAX_BUILDS) -> dict[str, Any]:
+    """Poll sessions until ``once``/``max_cycles`` or forever.
 
-    Each cycle ingests new lines from every rollout file; a session that gained
-    records gets one detached build. ``spawn=False`` keeps tests side-effect free
-    while still reporting gained sessions.
+    Each cycle ingests new lines from every session file; a session that gained
+    records gets one detached build, with at most ``max_builds`` live at once.
+    ``spawn=False`` keeps tests side-effect free while still reporting gained
+    sessions.
     """
+    limit = max(1, int(max_builds))
     summary: dict[str, Any] = {
         'files_scanned': 0,
         'records_inserted': 0,
         'sessions_built': 0,
+        'builds_started': 0,
         'sessions_gained': 0,
+        'max_builds': limit,
+        'pending_builds': 0,
         'cycles': 0,
         'errors': [],
     }
+    live: list[Any] = []
+    pending: list[str] = []
     while True:
-        files, inserted, built, gained, errors = _cycle(config, harness, spawn)
+        files, inserted, built, gained, errors, pending = _cycle(
+            config, harness, spawn, limit, pending, live)
         summary['files_scanned'] += files
         summary['records_inserted'] += inserted
         summary['sessions_built'] += built
+        summary['builds_started'] += built
         summary['sessions_gained'] += gained
+        summary['pending_builds'] = len(pending)
         summary['errors'].extend(errors)
         summary['cycles'] += 1
         if once or (max_cycles is not None and summary['cycles'] >= max(1, int(max_cycles))):
@@ -76,19 +118,22 @@ def watch(config: config.Config, *, harness: str = DEFAULT_HARNESS,
     return summary
 
 
-def _cycle(cfg: config.Config, harness: str, spawn: bool) -> tuple[int, int, int, int, list[str]]:
-    """One scan: ``(files, inserted, built, gained, errors)``."""
-    files = scan_sessions(codex_home())
-    if not files:
-        return 0, 0, 0, 0, []
+def _cycle(cfg: config.Config, harness: str, spawn: bool, max_builds: int,
+           pending: list[str], live: list[Any]
+           ) -> tuple[int, int, int, int, list[str], list[str]]:
+    """One scan: ``(files, inserted, built, gained, errors, pending)``."""
     module = for_harness(harness)
+    harness = module.HARNESS
+    files = scan_sessions(_harness_home(harness), harness)
+    if not files and (not spawn or not pending):
+        return 0, 0, 0, 0, [], list(pending) if not spawn else pending
     inserted = 0
     sessions: list[str] = []
     errors: list[str] = []
     with Store(cfg.db_path) as store:
         for path in files:
             try:
-                canonical = _session_hint(path)
+                canonical = _session_hint(path, module)
                 count, gained = _ingest_file(store, module, path, canonical)
             except Exception as exc:  # one broken file must not stop the scan
                 logger.warning('watch: %s failed: %s', path, exc)
@@ -98,18 +143,23 @@ def _cycle(cfg: config.Config, harness: str, spawn: bool) -> tuple[int, int, int
             for session_id in gained:
                 if session_id not in sessions:
                     sessions.append(session_id)
-    built = 0
+    queue = list(dict.fromkeys([*pending, *sessions]))
     if spawn:
-        for session_id in sessions:
-            error = _spawn_build(session_id, cfg, harness)
-            if error:
-                errors.append(error)
-            else:
-                built += 1
-    return len(files), inserted, built, len(sessions), errors
+        built, pending_out = _spawn_builds(queue, cfg, harness, max_builds, errors, live)
+    else:
+        built, pending_out = 0, list(pending)
+    return len(files), inserted, built, len(sessions), errors, pending_out
 
 
-def _session_hint(path: Path) -> str:
+def _session_hint(path: Path, module: Any) -> str:
+    """Session id from the parser's hint when it has one, else the JSONL shape."""
+    hint = getattr(module, 'session_hint', None)
+    if callable(hint):
+        return str(hint(path))
+    return _jsonl_session_hint(path)
+
+
+def _jsonl_session_hint(path: Path) -> str:
     """Session id from the leading ``session_meta`` line, else the file stem."""
     try:
         with path.open('rb') as stream:
@@ -138,15 +188,16 @@ def _session_hint(path: Path) -> str:
 
 def _ingest_file(store: Store, module: Any, path: Path,
                  canonical: str) -> tuple[int, list[str]]:
-    """Parse one rollout incrementally; ``(inserted, sessions that gained)``."""
+    """Parse one session incrementally; ``(inserted, sessions that gained)``."""
     key = _existing_key(store, module.HARNESS, canonical)
     byte_offset, line_offset = store.offset(key)
     total = _record_count(store, key)
     inserted_total = 0
     gained: list[str] = []
     for _ in range(MAX_WINDOWS):
+        parse_byte = 0 if module.HARNESS == 'dsh' else byte_offset
         records, new_byte, new_line = module.parse(
-            path, byte_offset=byte_offset, line_offset=line_offset, max_lines=WINDOW_LINES)
+            path, byte_offset=parse_byte, line_offset=line_offset, max_lines=WINDOW_LINES)
         if not records and (new_byte, new_line) == (byte_offset, line_offset):
             break
         normalised = [record if record.session_id == canonical
@@ -180,13 +231,53 @@ def _record_count(store: Store, key: int) -> int:
     return int(row['record_count']) if row else 0
 
 
-def _spawn_build(session_id: str, cfg: config.Config, harness: str) -> str | None:
-    """Start the detached build the Stop hook would start; error text or None."""
+def _reap(live: list[Any]) -> None:
+    """Drop handles whose build already exited."""
+    live[:] = [process for process in live if process.poll() is None]
+
+
+def _wait_for_slot(live: list[Any], limit: int, session_id: str,
+                   errors: list[str]) -> bool:
+    """Wait briefly for a build slot; never block the whole scan indefinitely."""
+    _reap(live)
+    for _ in range(BUILD_SLOT_ATTEMPTS):
+        if len(live) < limit:
+            return True
+        time.sleep(BUILD_SLOT_WAIT)
+        _reap(live)
+    if len(live) < limit:
+        return True
+    errors.append(f'{session_id}: build slots busy; build left pending')
+    return False
+
+
+def _spawn_builds(session_ids: list[str], cfg: config.Config, harness: str,
+                  max_builds: int, errors: list[str],
+                  live: list[Any]) -> tuple[int, list[str]]:
+    """Start detached builds within the cap; return ``(started, still_pending)``."""
+    limit = max(1, int(max_builds))
+    started = 0
+    for index, session_id in enumerate(session_ids):
+        if not _wait_for_slot(live, limit, session_id, errors):
+            return started, session_ids[index:]
+        error, process = _spawn_build(session_id, cfg, harness)
+        if error:
+            errors.append(error)
+            continue
+        started += 1
+        if process is not None:
+            live.append(process)
+    return started, []
+
+
+def _spawn_build(session_id: str, cfg: config.Config,
+                 harness: str) -> tuple[str | None, Any | None]:
+    """Start the detached build the Stop hook would start; ``(error, process)``."""
     binary = PLUGIN_ROOT / 'bin' / 'seamem-plugin'
     if not binary.exists():
-        return f'{session_id}: {binary} missing, build skipped'
+        return f'{session_id}: {binary} missing, build skipped', None
     try:
-        subprocess.Popen(
+        process = subprocess.Popen(
             [sys.executable, str(binary), 'build', '--session', session_id,
              '--project', cfg.project_root, '--harness', harness],
             cwd=str(PLUGIN_ROOT),
@@ -195,8 +286,8 @@ def _spawn_build(session_id: str, cfg: config.Config, harness: str) -> str | Non
             start_new_session=True,
         )
     except OSError as exc:
-        return f'{session_id}: build spawn failed: {exc}'
-    return None
+        return f'{session_id}: build spawn failed: {exc}', None
+    return None, process
 
 
 def _mtime(path: Path) -> float:

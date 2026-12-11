@@ -1,7 +1,10 @@
-"""Create the optional engine virtualenv.
+"""Create the plugin-owned engine virtualenv.
 
 This is the one setup step allowed to touch the network. Hooks and the MCP
 server never call it; they only check whether ``plugin_root/.venv`` exists.
+
+``uv`` creates the venv with Python 3.12 and installs every engine dependency
+inside the checkout, so nothing is imported from the user's global Python.
 """
 from __future__ import annotations
 
@@ -17,7 +20,16 @@ logger = logging.getLogger(__name__)
 REQUIRED_MODULES = ('tiktoken', 'numpy', 'sklearn')
 VERIFY_CODE = 'import tiktoken, numpy, sklearn'
 TOKENIZER_CODE = "import tiktoken; tiktoken.get_encoding('o200k_base')"
+PYTHON_VERSION = '3.12'
+UV_INSTALL_COMMAND = 'curl -LsSf https://astral.sh/uv/install.sh | sh'
 _DEFAULT_TIMEOUT = 1800.0
+
+
+def uv_missing_detail(runner: str = 'uv') -> str:
+    """One actionable line for a machine without ``uv`` (never downloads)."""
+    name = 'uv' if runner == 'uv' else repr(runner)
+    return (f'uv is required but {name} is not on PATH; '
+            f'install it with: {UV_INSTALL_COMMAND}')
 
 
 def venv_dir(plugin_root: str | Path) -> Path:
@@ -89,8 +101,23 @@ def seed_tokenizer(plugin_root: str | Path, interpreter: str | Path,
     return True, f'tokenizer cached at {cache}'
 
 
+def _ensure_python(runner: str, root: Path, steps: list[str]) -> None:
+    """Ask uv for its managed Python 3.12; best effort before venv creation."""
+    code, _, err = _run([runner, 'python', 'install', PYTHON_VERSION], cwd=root)
+    if code == 0:
+        steps.append(f'uv-managed Python {PYTHON_VERSION} ready')
+        return
+    logger.warning('uv python install %s failed (exit %s): %s',
+                   PYTHON_VERSION, code, _tail(err))
+    steps.append(f'uv python install {PYTHON_VERSION} skipped; venv reuses a local 3.12 when present')
+
+
 def bootstrap(plugin_root: str | Path, *, python: str = 'uv') -> dict:
     """Create ``plugin_root/.venv`` (Python 3.12) and install requirements.txt.
+
+    The venv is plugin-owned: engine imports, ``uv pip install`` and the
+    tokenizer probe all use the interpreter inside that directory, never the
+    global Python environment.
 
     Args:
         plugin_root: Plugin checkout containing ``requirements.txt``.
@@ -99,7 +126,7 @@ def bootstrap(plugin_root: str | Path, *, python: str = 'uv') -> dict:
     Returns:
         ``{"python": <interpreter path>, "ok": bool, "detail": str}``. The
         function never raises for ordinary setup failures; ``ok`` is ``False``
-        and ``detail`` explains what to fix.
+        and ``detail`` explains what to fix in one actionable line.
     """
     root = Path(plugin_root).expanduser()
     interpreter = venv_python(root)
@@ -113,21 +140,22 @@ def bootstrap(plugin_root: str | Path, *, python: str = 'uv') -> dict:
         return result
     runner = shutil.which(python)
     if runner is None:
-        result['detail'] = (f'{python!r} was not found on PATH; install uv from '
-                            'https://docs.astral.sh/uv/ and rerun `seamem-plugin bootstrap`')
+        result['detail'] = uv_missing_detail(python)
+        logger.error('%s', result['detail'])
         return result
     steps: list[str] = []
     if interpreter.is_file():
         steps.append('existing venv reused')
     else:
-        code, _, err = _run([runner, 'venv', '--python', '3.12', str(venv_dir(root))], cwd=root)
+        _ensure_python(runner, root, steps)
+        code, _, err = _run([runner, 'venv', '--python', PYTHON_VERSION, str(venv_dir(root))], cwd=root)
         if code != 0:
             result['detail'] = f'uv venv failed (exit {code}): {_tail(err)}'
             return result
         if not interpreter.is_file():
             result['detail'] = f'uv venv reported success but {interpreter} is missing'
             return result
-        steps.append('venv created with Python 3.12')
+        steps.append(f'venv created with Python {PYTHON_VERSION}')
     code, _, err = _run([runner, 'pip', 'install', '--python', str(interpreter),
                          '-r', str(requirements)], cwd=root)
     if code != 0:

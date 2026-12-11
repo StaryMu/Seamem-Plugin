@@ -9,11 +9,11 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import sys
 
+from .health import doctor  # re-exported for tests and callers
+
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
-_TOKEN_BLOB = re.compile(r'[0-9a-f]{40,64}')
 
 
 def _config(project: str | None = None, harness: str | None = None):
@@ -73,7 +73,8 @@ def cmd_watch(args: argparse.Namespace) -> int:
 
     cfg = _config(args.project, args.harness or 'codex')
     summary = watcher.watch(cfg, harness=args.harness or 'codex',
-                            interval=args.interval, once=args.once)
+                            interval=args.interval, once=args.once,
+                            max_builds=args.max_builds)
     print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
     return 0
 
@@ -150,15 +151,29 @@ def cmd_install(args: argparse.Namespace) -> int:
         print(install.agents_snippet(args.project))
         return 0
     result = install.install(args.harness, dest=args.dest, apply=args.apply, no_apply=args.no_apply,
-                             project=args.project, dry_run=args.dry_run, config=args.config)
+                             project=args.project, dry_run=args.dry_run, config=args.config,
+                             watch=bool(args.watch and not args.no_watch))
     print(json.dumps(result, indent=2, ensure_ascii=False) if args.dry_run else '\n'.join(result['summary']))
     return 0
 
 
 def cmd_uninstall(args: argparse.Namespace) -> int:
-    from . import lifecycle
+    from . import dsh_install, install as installer, lifecycle, service
 
+    target = lifecycle.normalize(args.harness)
+    plugins = {}
+    if target in (None, 'dsh'):
+        plugins['dsh'] = dsh_install.uninstall_dsh_plugin(dry_run=args.dry_run)
+    if target in (None, 'codex'):
+        plugins['codex'] = installer.uninstall_codex_plugin(dry_run=args.dry_run)
+    services = service.uninstall_recorded(args.harness, dry_run=args.dry_run)
     result = lifecycle.uninstall(args.harness, dry_run=args.dry_run, purge_state=args.purge_state)
+    if services['actions']:
+        result['service'] = services
+    visible = {name: value for name, value in plugins.items()
+               if value.get('action') not in (None, 'absent')}
+    if visible:
+        result['plugins'] = visible
     print(json.dumps(result, indent=2, ensure_ascii=False))
     return 0
 
@@ -212,8 +227,11 @@ def cmd_bootstrap(args: argparse.Namespace) -> int:
     from . import bootstrap
 
     result = bootstrap.bootstrap(PLUGIN_ROOT, python=args.python)
+    if not result.get('ok'):
+        print(result.get('detail') or 'bootstrap failed', file=sys.stderr)
+        return 1
     print(json.dumps(result, indent=2, ensure_ascii=False))
-    return 0 if result.get('ok') else 1
+    return 0
 
 
 def cmd_forget(args: argparse.Namespace) -> int:
@@ -224,95 +242,9 @@ def cmd_forget(args: argparse.Namespace) -> int:
     return 0
 
 
-def doctor(plugin_root: Path, project: str | None = None) -> dict[str, object]:
-    """Read-only health report; ``ok`` is false only when a required check fails."""
-    from . import config, lifecycle
-
-    root = Path(plugin_root).expanduser().resolve()
-    checks: dict[str, dict[str, object]] = {
-        'manifest:plugin.json': lifecycle.manifest_check(root / '.claude-plugin' / 'plugin.json', 'name'),
-        'manifest:hooks.json': lifecycle.manifest_check(root / 'hooks' / 'hooks.json', 'hooks'),
-        'manifest:.mcp.json': lifecycle.manifest_check(root / '.mcp.json', 'mcpServers'),
-    }
-    python = root / '.venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
-    checks['venv'] = lifecycle.check(python.is_file(), False, f'{python} exists' if python.is_file() else f'absent: {python}')
-    cache = Path(os.environ.get('TIKTOKEN_CACHE_DIR') or os.environ.get('SEAMEM_TIKTOKEN_CACHE')
-                 or root / '.cache' / 'tiktoken').expanduser()
-    blobs = []
-    if cache.is_dir():
-        for row in cache.iterdir():
-            try:
-                if row.is_file() and _TOKEN_BLOB.fullmatch(row.name) and row.stat().st_size:
-                    blobs.append(row.name)
-            except OSError:
-                continue
-    checks['tokenizer'] = lifecycle.check(bool(blobs), False, f'{len(blobs)} blob(s) in {cache}',
-                                          cache=str(cache), count=len(blobs))
-    home = lifecycle.state_home()
-    if not home.exists():
-        checks['state'] = lifecycle.check(True, False, f'absent (created on first use): {home}', exists=False)
-    elif not home.is_dir():
-        checks['state'] = lifecycle.check(False, True, f'not a directory: {home}', exists=True)
-    else:
-        checks['state'] = lifecycle.check(os.access(home, os.R_OK | os.X_OK), True, f'readable: {home}', exists=True)
-    projects = home / 'projects'
-    count = sum(1 for _ in projects.rglob('manifest.json')) if projects.is_dir() else 0
-    checks['shards'] = lifecycle.check(True, False, f'{count} shard(s)', count=count)
-    profile = os.environ.get('SEAMEM_HOOK_PROFILE', 'standard')
-    disabled = [row.strip() for row in os.environ.get('SEAMEM_DISABLED_HOOKS', '').split(',') if row.strip()]
-    checks['hook_profile'] = lifecycle.check(profile in ('off', 'minimal', 'standard', 'full'), False,
-                                             f'profile={profile} disabled={",".join(disabled) or "-"}',
-                                             profile=profile, disabled=disabled)
-    current = Path(project or os.environ.get('SEAMEM_PROJECT') or os.getcwd()).expanduser().resolve()
-    config_file = Path(config.state_dir_for(current)) / 'config.json'
-    enabled, project_profile = False, profile
-    if config_file.is_file():
-        try:
-            raw = json.loads(config_file.read_text(encoding='utf-8'))
-            enabled = bool(raw.get('enabled', False))
-            mapping = {'project_root': str(current), 'state_dir': str(config.state_dir_for(current)), **raw}
-            project_profile = config.profile_for(config.from_mapping(mapping))
-            detail = f'enabled={enabled} profile={project_profile}'
-            checks['project'] = lifecycle.check(True, False, detail, project=str(current),
-                                       config=str(config_file), enabled=enabled, profile=project_profile)
-        except (OSError, ValueError, TypeError) as error:
-            checks['project'] = lifecycle.check(False, False, f'cannot read {config_file}: {error}',
-                                       project=str(current), config=str(config_file))
-    else:
-        checks['project'] = lifecycle.check(True, False, f'not initialised: {config_file}', project=str(current),
-                                            config=str(config_file), enabled=enabled, profile=project_profile)
-    installed = Path.home() / '.claude' / 'plugins' / 'installed_plugins.json'
-    if not installed.exists():
-        checks['coinstalled'] = lifecycle.check(True, False, 'no installed_plugins.json', plugins=[], claude_mem=False)
-    else:
-        try:
-            raw = json.loads(installed.read_text(encoding='utf-8'))
-            names = raw.get('plugins', {}) if isinstance(raw, dict) else {}
-            found = sorted(name for name in (names if isinstance(names, dict) else {})
-                           if any(memory in name for memory in ('claude-mem', 'ecc')))
-            claude_mem = config.claude_mem_enabled(current)
-            checks['coinstalled'] = lifecycle.check(True, False, f'{len(found)} memory plugin(s)',
-                                           plugins=found, claude_mem=claude_mem, path=str(installed))
-        except (OSError, ValueError) as error:
-            checks['coinstalled'] = lifecycle.check(False, False, f'cannot read {installed}: {error}',
-                                           plugins=[], claude_mem=False, path=str(installed))
-    engine = lifecycle.find_engine(root)
-    checks['engine'] = (lifecycle.check(True, False, f'engine found: {engine}', root=str(engine)) if engine
-                        else lifecycle.check(False, False, 'engine not found; set SEAMEM_ENGINE_ROOT', root=None))
-    try:
-        ledger = lifecycle.load()
-        summary = {'path': str(lifecycle.state_path()), 'items': len(ledger.items),
-                   'harnesses': sorted({item.harness for item in ledger.items})}
-        checks['install_state'] = lifecycle.check(True, False, f'{len(ledger.items)} recorded item(s)', **summary)
-    except lifecycle.StateError as error:
-        checks['install_state'] = lifecycle.check(False, True, str(error))
-    required_ok = all(row['ok'] for row in checks.values() if row['required'])
-    return {'ok': required_ok, 'plugin_root': str(root), 'state_home': str(home),
-            'checks': checks}
-
-
 def cmd_doctor(args: argparse.Namespace) -> int:
-    report = doctor(PLUGIN_ROOT, project=getattr(args, 'project', None))
+    report = doctor(PLUGIN_ROOT, project=getattr(args, 'project', None),
+                    harness=getattr(args, 'harness', None))
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
@@ -326,7 +258,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog='seamem-plugin', description=__doc__)
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument('--project', default=None, help='project root (default: cwd or $SEAMEM_PROJECT)')
-    common.add_argument('--harness', default=None, choices=('claude-code', 'codex', 'deepseek'))
+    common.add_argument('--harness', default=None,
+                        choices=('claude-code', 'codex', 'deepseek', 'dsh'))
     sub = parser.add_subparsers(dest='command', required=True)
 
     hook = sub.add_parser('hook', help='handle one Claude Code hook event on stdin')
@@ -345,10 +278,12 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.set_defaults(func=cmd_ingest)
 
     watch = sub.add_parser('watch', parents=[common],
-                           help='poll Codex session files and ingest new records')
+                           help='poll Codex or DSH session files and ingest new records')
     watch.add_argument('--interval', type=float, default=5.0,
                        help='seconds between scan cycles (default 5)')
     watch.add_argument('--once', action='store_true', help='run one scan cycle and exit')
+    watch.add_argument('--max-builds', type=int, default=2,
+                       help='concurrent build subprocesses (default 2)')
     watch.set_defaults(func=cmd_watch)
 
     build = sub.add_parser('build', parents=[common], help='build SeaMem structure shards')
@@ -380,12 +315,18 @@ def build_parser() -> argparse.ArgumentParser:
     stats.set_defaults(func=cmd_stats)
 
     install = sub.add_parser('install', parents=[common], help='one-command install: environment, live integration, project enable')
-    install.add_argument('harness', choices=('claude-code', 'codex', 'deepseek'))
+    install.add_argument('harness', choices=('claude-code', 'codex', 'deepseek', 'dsh'))
     install.add_argument('--dest', default=None)
-    install.add_argument('--apply', action='store_true', help='accepted alias; live is the default')
+    install.add_argument('--apply', action='store_true',
+                         help='codex/dsh --watch: load the service; otherwise a back-compat alias (live is default)')
     install.add_argument('--no-apply', action='store_true', help='sandbox only; no live harness change')
     install.add_argument('--dry-run', action='store_true', help='print the exact plan and write nothing')
     install.add_argument('--config', default=None, help='deepseek: explicit config file to set base_url in')
+    watch = install.add_mutually_exclusive_group()
+    watch.add_argument('--watch', action='store_true',
+                       help='codex/dsh: write the background ingest service (add --apply to load it)')
+    watch.add_argument('--no-watch', action='store_true',
+                       help='codex: do not install a background ingest service (default)')
     install.add_argument('--print-agents-snippet', action='store_true',
                          help='print the codex instruction snippet and write nothing')
     install.set_defaults(func=cmd_install)
@@ -398,6 +339,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     doctor_parser = sub.add_parser('doctor', help='read-only install health report')
     doctor_parser.add_argument('--json', action='store_true')
+    doctor_parser.add_argument('--project', default=None,
+                               help='project root (default: cwd or $SEAMEM_PROJECT)')
+    doctor_parser.add_argument('--harness', default=None,
+                               choices=('claude-code', 'codex', 'deepseek', 'dsh'),
+                               help='also report that harness config path')
     doctor_parser.set_defaults(func=cmd_doctor)
 
     enable = sub.add_parser('enable', parents=[common], help='opt one project into SeaMem hooks')

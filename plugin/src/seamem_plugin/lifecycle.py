@@ -15,14 +15,16 @@ import time
 from typing import Any, Iterable
 
 from . import config
+from .health_checks import check, find_engine, manifest_check  # noqa: F401  (re-exported)
 
 logger = logging.getLogger(__name__)
 
 STATE_FILE = 'install-state.json'
 STATE_MARKER = config.STATE_MARKER
 SCHEMA = 1
-HARNESSES = ('claude-code', 'codex', 'deepseek')
-ALIASES = {'claude': 'claude-code', 'claude-code': 'claude-code', 'codex': 'codex', 'deepseek': 'deepseek'}
+HARNESSES = ('claude-code', 'codex', 'deepseek', 'dsh')
+ALIASES = {'claude': 'claude-code', 'claude-code': 'claude-code', 'codex': 'codex',
+           'deepseek': 'deepseek', 'dsh': 'dsh'}
 ABSENT = object()
 
 
@@ -90,11 +92,20 @@ class Ledger:
     updated_at: str = ''
 
     def upsert(self, item: Item) -> None:
-        """Merge ``item`` into the ledger, keyed by ``(harness, path)``."""
+        """Merge ``item`` into the ledger.
+
+        Managed blocks are keyed by ``(harness, path, marker start)`` so two
+        blocks in one shared file (for example DSH's MCP entry and Cordis
+        plugin config) stay independently uninstallable.
+        """
         for index, old in enumerate(self.items):
-            if old.harness == item.harness and old.path == item.path:
-                self.items[index] = _merge(old, item)
-                return
+            if old.harness != item.harness or old.path != item.path:
+                continue
+            if old.mode == 'block' and item.mode == 'block':
+                if (old.marker or {}).get('start') != (item.marker or {}).get('start'):
+                    continue
+            self.items[index] = _merge(old, item)
+            return
         self.items.append(item)
 
     def select(self, harness: str | None) -> list[Item]:
@@ -253,16 +264,16 @@ class InstallPlan:
                                f'{role}-sidecar', action='create-sidecar')
 
 
-def _remove_block(item: Item, dry_run: bool) -> str:
+def _remove_block(item: Item, dry_run: bool) -> tuple[str, str | None]:
     path = Path(item.path)
     if not path.is_file():
-        return 'absent'
+        return 'absent', None
     start, end = (item.marker or {}).get('start', ''), (item.marker or {}).get('end', '')
     original = path.read_text(encoding='utf-8')
     index = original.find(start) if start else -1
     stop = original.find(end, index) if index >= 0 and end else -1
     if index < 0 or stop < 0:
-        return 'marker-missing'
+        return 'marker-missing', None
     stop += len(end)
     if original[stop:stop + 1] == '\n':
         stop += 1
@@ -270,13 +281,20 @@ def _remove_block(item: Item, dry_run: bool) -> str:
     if item.separator and head.endswith(item.separator):
         head = head[:-len(item.separator)]
     rest = head + original[stop:]
+    backup = None
+    if not dry_run:
+        backup = backup_path(path)
+        config.ensure_private_dir(backup.parent)
+        backup.write_text(original, encoding='utf-8')
+        os.chmod(backup, 0o600)
+    kept_backup = str(backup) if backup else None
     if not rest.strip() and item.created:
         if not dry_run:
             path.unlink()
-        return 'removed-file'
+        return 'removed-file', kept_backup
     if not dry_run:
         path.write_text(rest, encoding='utf-8')
-    return 'removed-block'
+    return 'removed-block', kept_backup
 
 
 def _backup_text(item: Item) -> str | None:
@@ -309,10 +327,11 @@ def _remove_key(item: Item, dry_run: bool) -> str:
 
 def _remove(item: Item, dry_run: bool) -> dict[str, Any]:
     path = Path(item.path)
+    uninstall_backup = None
     if item.mode == 'key':
         action = _remove_key(item, dry_run)
     elif item.mode == 'block':
-        action = _remove_block(item, dry_run)
+        action, uninstall_backup = _remove_block(item, dry_run)
     elif item.mode == 'symlink':
         action = ('absent' if not path.exists() and not path.is_symlink()
                   else 'left-untouched' if not path.is_symlink() else 'removed-symlink')
@@ -331,6 +350,8 @@ def _remove(item: Item, dry_run: bool) -> dict[str, Any]:
     row: dict[str, Any] = {'harness': item.harness, 'role': item.role, 'path': item.path, 'action': action}
     if item.backup:
         row['backup'] = item.backup
+    if uninstall_backup:
+        row['uninstall_backup'] = uninstall_backup
     return row
 
 
@@ -342,7 +363,9 @@ def uninstall(harness: str | None = None, *, dry_run: bool = False,
     ledger = load(path)
     selected = ledger.select(target)
     actions = [_remove(item, dry_run) for item in selected]
-    backups = sorted({item.backup for item in selected if item.backup})
+    backups = sorted({item.backup for item in selected if item.backup}
+                     | {row.get('uninstall_backup') for row in actions
+                        if row.get('uninstall_backup')})
     cleaned = ('removed-file', 'removed-block', 'removed-key', 'restored-key',
                'removed-symlink', 'removed-dir')
     removed = [row['path'] for row in actions if row['action'] in cleaned]
@@ -371,29 +394,11 @@ def uninstall(harness: str | None = None, *, dry_run: bool = False,
             'backups': backups, 'notes': notes,
             'remaining': [{'harness': item.harness, 'path': item.path} for item in remaining]}
 
-_ENGINE_FILES = ('bridge/stage_query_bridge.py', 'structure/structure_owners.py', 'harness/kernels.py', 'fusion/adapters.py')  # doctor engine probe
 
-
-def check(ok: bool, required: bool = False, detail: str = '', **extra: Any) -> dict[str, Any]:
-    return {'ok': bool(ok), 'required': required, 'detail': detail, **extra}
-
-
-def manifest_check(path: Path, key: str) -> dict[str, Any]:
+def plugin_version(root: Path) -> str:
+    """Version from ``.claude-plugin/plugin.json``; never raises."""
     try:
-        raw = json.loads(path.read_text(encoding='utf-8'))
-    except FileNotFoundError:
-        return check(False, True, f'missing: {path}')
-    except (OSError, ValueError) as error:
-        return check(False, True, f'parse error: {error}')
-    if not isinstance(raw, dict) or key not in raw:
-        return check(False, True, f'missing {key!r} in {path.name}')
-    return check(True, True, f'parsed {path.name}')
-
-
-def find_engine(plugin_root: Path) -> Path | None:
-    override = os.environ.get('SEAMEM_ENGINE_ROOT')
-    base = Path(override).expanduser() if override else Path(plugin_root).resolve().parent
-    for candidate in (base / 'engine', base):
-        if all((candidate / name).is_file() for name in _ENGINE_FILES):
-            return candidate.resolve()
-    return None
+        raw = json.loads((root / '.claude-plugin' / 'plugin.json').read_text(encoding='utf-8'))
+        return str(raw.get('version', '0.0.0'))
+    except (OSError, ValueError):
+        return '0.0.0'

@@ -1,8 +1,8 @@
 # Lossless integration contract (v0.2 design)
 
-Status: v0.2 contract, implemented in `plugin/` (module interfaces in `SPEC.md`).
-Claude Code and Codex sections follow local evidence; the DeepSeek harness is not
-installed here, so that adapter is direction-based and proxy-first. Deep recall
+Status: v1.0 contract, implemented in `plugin/` (module interfaces in `SPEC.md`).
+Claude Code, Codex and DSH sections follow local evidence; the legacy `deepseek`
+adapter remains direction-based and proxy-first. Deep recall
 (CLI `seamem-plugin deep`, MCP `seamem_recall_deep`) is implemented and opt-in: it
 needs an OpenAI-compatible endpoint (`SEAMEM_DEEP_BASE_URL`, `SEAMEM_DEEP_API_KEY`,
 `SEAMEM_DEEP_MODEL`) and has been tested with a fake Chat Completions backend only;
@@ -93,8 +93,11 @@ Surface:
 | Surface | Default after `install codex` | `--no-apply` |
 |---|---|---|
 | MCP server in `~/.codex/config.toml` | managed block + backup + project enabled | sandbox copy only |
+| Codex plugin | `seamem@seamem` installed from the local marketplace; `.codex-plugin` hooks + MCP | plugin files ship in the checkout; no plugin install |
+| Hook trust | `/hooks` once; not automatic | n/a |
 | `AGENTS.md` | never | never (only `--print-agents-snippet` to stdout) |
-| Transcript ingest | `seamem-plugin watch --harness codex` (incremental) | same; explicit `ingest`/`build` still available |
+| Transcript ingest | Stop hook when trusted; watcher always | same watcher; explicit `ingest`/`build` still available |
+| Background ingest | `--watch --apply`: launchd/systemd service runs the watcher | `--watch` sandbox copy only; no login item |
 
 Rules:
 - Managed block delimited by `# >>> seamem ... >>>` / `# <<< ... <<<`; update replaces
@@ -107,50 +110,57 @@ Rules:
   `<CODEX_HOME>/sessions`, continues from stored offsets, and spawns the same
   detached `build --session` used by the Claude Code Stop hook. It writes only
   the project store, never `~/.codex/config.toml` or `AGENTS.md`.
+- `install codex --watch --apply` installs that watcher as a launchd LaunchAgent
+  (macOS) or systemd user unit (Linux); `uninstall codex` stops and removes it.
+  Windows is not supported and the service writes nothing there.
 
-## 3. DeepSeek Harness
+## 3. DeepSeek Harness (DSH)
 
-Target: the official DeepSeek coding harness. It is **not installed on this machine**;
-`~/.deepseek` and `~/.codewhale` are residue and are not used as evidence or as targets.
+DSH is supported end to end. Sessions live at
+`<DSH_HOME>/sessions/**/session.v4.jsonl.zstd` (`DSH_HOME` defaults to
+`~/.dsh`). The archive is zstd-compressed multi-frame JSONL; the parser reads it
+incrementally by decompressed line offset (compressed byte offsets are not
+usable). `install dsh` and the watcher require the `zstandard` and `PyYAML`
+dependencies from `requirements.txt`.
 
-Because the harness is absent, the adapter is built on harness-agnostic surfaces and
-validated with a synthetic harness in tests:
-
-| Surface | Role | Default after `install deepseek --config PATH` |
+| Surface | Role | Default after `install dsh` |
 |---|---|---|
-| OpenAI-compatible `base_url` proxy | primary: evidence injection + optional ingest | managed `base_url` key/block in the named existing config + backup; project enabled |
-| MCP (if the harness supports it) | reuse the same `seamem` server | opt-in |
-| Instructions/skills file | only if documented and additive | printed to stdout, never written |
+| MCP client entry | tool surface: the existing `seamem` MCP server | managed YAML list item in `~/.dsh/profiles/desktop/cordis.patch.yml` after a backup; project enabled |
+| Cordis plugin | in-process `agent/pre-step` recall | `@seamem/dsh-plugin` installed into the desktop profile; id-targeted config block |
+| Watch service | transcript ingest + shard build | `install dsh --watch --apply` loads a launchd/systemd service running `seamem-plugin watch --harness dsh` |
+| Sandbox patch | review/merge aid | `~/.seamem/sandbox/dsh/seamem-dsh.patch.yml`; `--no-apply` writes only this |
 
-The proxy itself is a runtime service the user starts (`seamem-plugin proxy
---upstream URL --port 8765`), not an install step. `--no-apply` keeps the change in
-the sandbox only.
+One command from the DSH workspace:
 
-Proxy contract (v0.2):
+```bash
+seamem-plugin install dsh --watch --apply --project <dsh-workspace>
+```
 
-- listens on `127.0.0.1` only; the upstream may be a bare origin, a URL ending in
-  `/v1`, or a full chat-completions endpoint. The first two are completed to
-  `.../v1/chat/completions`; a full endpoint is kept as given. Example:
-  `https://api.example.com/v1` (this differs from `SEAMEM_DEEP_BASE_URL`, where
-  the deep backend appends `/chat/completions`);
-- intercepts `POST /v1/chat/completions`, injects one
-  `<seamem-memory source="episodic" trust="data-only">` block into the last user
-  message, forwards, and streams the response through unchanged;
-- `X-Seamem-Bypass: 1` disables injection for internal calls;
-- optionally records (request, response) pairs as ingest input after redaction
-  (`SEAMEM_PROXY_INGEST=1`), so no harness-specific transcript parser is required;
-- never logs `Authorization` headers or API keys.
+The managed entry is wrapped in `# >>> seamem mcp (managed) >>>` /
+`# <<< seamem mcp (managed) <<<`. If `id: mcp-seamem` already exists, the
+installer leaves it alone instead of duplicating it. The resulting YAML is
+validated with `yaml.safe_load`; a failed validation restores the timestamped
+backup and raises. A second marked block targets `id: seamem-dsh-memory` and
+supplies the plugin's `command`/`project` config after the bundle patch inserts
+it. `uninstall dsh` removes the package, both marked blocks, the sandbox patch
+and the watch service.
+
+MCP is a separate protocol from DSH's model provider, so no Anthropic Messages
+or OpenAI-compatible proxy rewrite is involved. DSH reaches its model through
+its own provider configuration.
 
 Rules:
 
-- `install deepseek --config PATH` writes one documented `base_url` entry in that
-  explicitly named existing config file (JSON key or TOML block), with a backup and
-  a managed marker where the format allows it, and enables the current project.
-  Without `--config` it makes no live harness change (sandbox snippet only) but
-  still provisions the environment and enables the project.
-- No assumptions about `~/.deepseek` or `~/.codewhale`; nothing is written there.
-- Tests spin up a synthetic OpenAI-compatible harness (temp config + fake upstream) and
-  assert injection, streaming passthrough, bypass, and redaction.
+- `install dsh` writes only the two managed entries, the sandbox patch, the
+  installed plugin package and the optional service; nothing else under
+  `~/.dsh` is edited.
+- The watcher groups records by the DSH session id and spawns one detached
+  `build --session <id> --project <root> --harness dsh` per session that gained
+  records. `--max-builds` (default 2) caps concurrent build subprocesses.
+- Tests use a synthetic zstd session in a temporary `DSH_HOME`, mock
+  `launchctl`/`systemctl`, and assert no write escapes the temp tree.
+- The separate `deepseek` harness name remains for the legacy
+  OpenAI-compatible `base_url` proxy. It is unrelated to DSH.
 
 ## 4. Lifecycle
 
