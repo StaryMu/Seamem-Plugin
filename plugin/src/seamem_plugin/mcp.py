@@ -18,6 +18,7 @@ import sys
 from typing import Any, IO, Sequence
 
 from . import config as config_module
+from .model import Evidence, RecallPacket
 from .store import Store
 
 PROTOCOL_VERSION = '2024-11-05'
@@ -29,6 +30,7 @@ SERVER_VERSION = __version__
 logger = logging.getLogger(__name__)
 
 ToolHandler = Callable[[Mapping[str, Any]], tuple[str, bool]]
+NOTE_SCAN_LIMIT = 200
 
 
 class ProtocolError(Exception):
@@ -179,8 +181,59 @@ _TOOLS: tuple[dict[str, Any], ...] = (
 )
 
 
+def _memory_evidence(cfg: config_module.Config, query: str) -> tuple[list[Evidence], int]:
+    """Manual notes sharing a query token, plus how many notes were scanned.
+
+    Uses the project store read-only: when the database does not exist yet the
+    search creates nothing, and no note is ever written from this path.
+    """
+    if not Path(cfg.db_path).is_file():
+        return [], 0
+    try:
+        with Store(cfg.db_path) as store:
+            scanned = len(store.memories(limit=NOTE_SCAN_LIMIT))
+            matches = store.search_memories(query, limit=NOTE_SCAN_LIMIT)
+    except Exception as exc:  # a damaged store must not break shard recall
+        logger.warning('memory lookup failed: %s', exc)
+        return [], 0
+    notes = [Evidence(text=str(row['text']), ref=f'memory:{row["id"]}', session_id='memory',
+                      ts=str(row['created_at']), cwd='', kind='note', score=float(score))
+             for row, score in matches]
+    return notes, scanned
+
+
+def _memory_serial(item: Evidence) -> int:
+    """Numeric id of a ``memory:<id>`` ref; shard evidence sorts as 0."""
+    prefix, _separator, tail = item.ref.partition(':')
+    return int(tail) if prefix == 'memory' and tail.isdigit() else 0
+
+
+def _merge_evidence(primary: Sequence[Evidence], notes: Sequence[Evidence], *,
+                    budget_chars: int, max_items: int) -> tuple[list[Evidence], int]:
+    """Merge shard and note evidence: score, then recency, then ref order."""
+    ordered = list(primary) + list(notes)
+    ordered.sort(key=lambda item: item.ref)
+    ordered.sort(key=_memory_serial, reverse=True)
+    ordered.sort(key=lambda item: item.ts, reverse=True)
+    ordered.sort(key=lambda item: -item.score)
+    packed: list[Evidence] = []
+    seen: set[str] = set()
+    used = 0
+    for item in ordered:
+        if item.text in seen:
+            continue
+        seen.add(item.text)
+        if len(packed) >= max_items:
+            break
+        if used + len(item.text) > budget_chars:
+            continue
+        packed.append(item)
+        used += len(item.text)
+    return packed, used
+
+
 def _seamem_search(arguments: Mapping[str, Any]) -> tuple[str, bool]:
-    """Run fast recall through the structure-backed sibling modules."""
+    """Run fast recall over shards plus manually remembered notes."""
     query = str(arguments.get('query', '')).strip()
     if not query:
         raise ValueError('seamem_search needs a non-empty "query" argument')
@@ -199,6 +252,12 @@ def _seamem_search(arguments: Mapping[str, Any]) -> tuple[str, bool]:
     except Exception as exc:  # malformed shard tree, unreadable state dir
         raise RuntimeError(f'could not load shards from {cfg.state_dir}: {exc}') from exc
     packet = recall_module.recall(found, query, budget_chars=cfg.budget_prompt, max_items=limit)
+    notes, memories_scanned = _memory_evidence(cfg, query)
+    merged, used = _merge_evidence(packet.evidence, notes, budget_chars=cfg.budget_prompt,
+                                   max_items=limit)
+    packet = RecallPacket(evidence=tuple(merged), query=packet.query,
+                          budget_chars=packet.budget_chars, used_chars=used,
+                          trace=packet.trace)
     rendered = render(packet).strip()
     if not rendered:
         rendered = f'No matching evidence in {len(found)} shard(s) for this query.'
@@ -206,9 +265,11 @@ def _seamem_search(arguments: Mapping[str, Any]) -> tuple[str, bool]:
         'query': query,
         'k': limit,
         'shards_scanned': len(found),
-        'items': len(packet.evidence),
-        'budget_chars': packet.budget_chars,
-        'used_chars': packet.used_chars,
+        'items': len(merged),
+        'budget_chars': cfg.budget_prompt,
+        'used_chars': used,
+        'memories_scanned': memories_scanned,
+        'memories_matched': len(notes),
         'recall_trace': dict(packet.trace or {}),
     }
     body = json.dumps({'trace': trace}, ensure_ascii=False, sort_keys=True, indent=2)

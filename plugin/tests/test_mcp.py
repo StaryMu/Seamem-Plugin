@@ -204,6 +204,66 @@ class McpServerTests(unittest.TestCase):
         counters = json.loads(stats[0]['result']['content'][0]['text'])
         self.assertEqual(counters['memories'], 1)
 
+    def test_manual_notes_are_recalled_by_seamem_search(self) -> None:
+        self.init_project()
+        _, remembered = _serve_bytes(_call(1, 'seamem_remember', {
+            'text': 'Deployment decision: the staging cluster uses the blue database',
+            'tags': 'ops',
+        }))
+        note_id = json.loads(remembered[0]['result']['content'][0]['text'])['id']
+        _, responses = _serve_bytes(_call(2, 'seamem_search', {
+            'query': 'blue cluster rollback'}))
+        result = responses[0]['result']
+        self.assertNotIn('isError', result)
+        text = result['content'][0]['text']
+        self.assertIn('Deployment decision', text)
+        self.assertIn(f'memory:{note_id}', text)
+        trace = json.loads(text.rsplit('\n\n', 1)[1])['trace']
+        self.assertEqual(trace['memories_scanned'], 1)
+        self.assertEqual(trace['memories_matched'], 1)
+        self.assertGreater(trace['items'], 0)
+
+    def test_unrelated_query_omits_manual_notes(self) -> None:
+        self.init_project()
+        _serve_bytes(_call(1, 'seamem_remember', {
+            'text': 'Deployment decision: the staging cluster uses the blue database'}))
+        _, responses = _serve_bytes(_call(2, 'seamem_search', {
+            'query': 'quantum chromodynamics'}))
+        result = responses[0]['result']
+        self.assertNotIn('isError', result)
+        text = result['content'][0]['text']
+        self.assertNotIn('Deployment decision', text)
+        self.assertNotIn('memory:', text)
+        trace = json.loads(text.rsplit('\n\n', 1)[1])['trace']
+        self.assertEqual(trace['memories_matched'], 0)
+        self.assertEqual(trace['items'], 0)
+
+    def test_seamem_search_respects_the_item_limit_for_notes(self) -> None:
+        self.init_project()
+        _serve_bytes(_call(1, 'seamem_remember', {'text': 'alpha bravo deployment decision'}))
+        _serve_bytes(_call(2, 'seamem_remember', {'text': 'alpha deployment appendix'}))
+        _, responses = _serve_bytes(_call(3, 'seamem_search', {
+            'query': 'alpha bravo', 'k': 1}))
+        text = responses[0]['result']['content'][0]['text']
+        self.assertIn('alpha bravo deployment decision', text)
+        self.assertNotIn('alpha deployment appendix', text)
+        trace = json.loads(text.rsplit('\n\n', 1)[1])['trace']
+        self.assertEqual(trace['items'], 1)
+
+    def test_note_recency_breaks_score_ties(self) -> None:
+        self.init_project()
+        _serve_bytes(_call(1, 'seamem_remember', {'text': 'alpha first deployment note'}))
+        _serve_bytes(_call(2, 'seamem_remember', {'text': 'alpha second deployment note'}))
+        _, responses = _serve_bytes(_call(3, 'seamem_search', {'query': 'alpha', 'k': 1}))
+        text = responses[0]['result']['content'][0]['text']
+        self.assertIn('alpha second deployment note', text)
+        self.assertNotIn('alpha first deployment note', text)
+
+    def test_seamem_search_does_not_create_a_missing_store(self) -> None:
+        cfg = self.init_project()
+        _serve_bytes(_call(1, 'seamem_search', {'query': 'redis'}))
+        self.assertFalse(Path(cfg.db_path).exists())
+
     def test_seamem_remember_rejects_empty_text(self) -> None:
         _, responses = _serve_bytes(_call(1, 'seamem_remember', {'text': '   '}))
         result = responses[0]['result']

@@ -94,7 +94,7 @@ Surface:
 |---|---|---|
 | MCP server in `~/.codex/config.toml` | managed block + backup + project enabled | sandbox copy only |
 | `AGENTS.md` | never | never (only `--print-agents-snippet` to stdout) |
-| Transcript ingest | explicit CLI | explicit CLI (watcher is P3) |
+| Transcript ingest | `seamem-plugin watch --harness codex` (incremental) | same; explicit `ingest`/`build` still available |
 
 Rules:
 - Managed block delimited by `# >>> seamem ... >>>` / `# <<< ... <<<`; update replaces
@@ -103,6 +103,10 @@ Rules:
 - `SEAMEM_PROJECT` recorded in the block when `--project` is given.
 - `--dry-run`, `--no-apply` and `--print-agents-snippet` are optional inspection
   tools, not required install steps.
+- Automatic ingest is `seamem-plugin watch --harness codex`: it polls
+  `<CODEX_HOME>/sessions`, continues from stored offsets, and spawns the same
+  detached `build --session` used by the Claude Code Stop hook. It writes only
+  the project store, never `~/.codex/config.toml` or `AGENTS.md`.
 
 ## 3. DeepSeek Harness
 

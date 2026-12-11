@@ -340,13 +340,12 @@ def _deepseek_install(root: Path, target: Path, project: str | None, config: str
 
 def _summary(name: str, changed: str, live: bool) -> list[str]:
     changed = f'nothing ({changed})' if changed.startswith('unchanged ') else changed
-    if not live:
-        return [f'changed: sandbox only at {changed}', 'no live harness config was modified',
-                f'undo: seamem-plugin uninstall {name}']
-    restart = {'claude-code': 'restart Claude Code or run /reload-plugins',
-               'codex': 'restart Codex',
-               'deepseek': 'restart your DeepSeek harness to load'}[name]
-    return [f'changed: {changed}', restart, f'undo: seamem-plugin uninstall {name}']
+    restarts = {'claude-code': 'restart Claude Code or run /reload-plugins', 'codex': 'restart Codex',
+                'deepseek': 'restart your DeepSeek harness to load'}
+    lines = ([f'changed: sandbox only at {changed}', 'no live harness config was modified',
+              f'undo: seamem-plugin uninstall {name}'] if not live else
+             [f'changed: {changed}', restarts[name], f'undo: seamem-plugin uninstall {name}'])
+    return lines + (['auto-ingest: seamem-plugin watch --harness codex'] if name == 'codex' else [])
 
 
 def install(harness: str, *, dest: str | None = None, apply: bool = False,

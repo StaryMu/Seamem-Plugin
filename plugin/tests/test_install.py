@@ -118,9 +118,11 @@ class OneShotTests(SandboxCase):
         item = next(row for row in lifecycle.load().items if row.role == 'live-config')
         self.assertEqual((item.mode, item.applied), ('block', True))
         self.assertIsNotNone(item.marker)
-        self.assertEqual(len(result['summary']), 3)
+        self.assertEqual(len(result['summary']), 4)
         self.assertIn('restart Codex', result['summary'][1])
         self.assertIn('uninstall codex', result['summary'][2])
+        self.assertEqual(result['summary'][3],
+                         'auto-ingest: seamem-plugin watch --harness codex')
         self.bootstrap.assert_called_once()
 
     def test_bare_install_defaults_to_the_cwd_project(self) -> None:
@@ -158,6 +160,7 @@ class OneShotTests(SandboxCase):
         self.assertFalse((self.home / '.codex').exists())
         self.assertFalse(self.project_config().exists())
         self.assertIn('sandbox only', result['summary'][0])
+        self.assertIn('auto-ingest: seamem-plugin watch --harness codex', result['summary'])
         self.bootstrap.assert_not_called()
 
     def test_dry_run_writes_nothing(self) -> None:
@@ -294,14 +297,15 @@ class OneShotTests(SandboxCase):
 
 
 class CliOutputTests(SandboxCase):
-    def test_bare_install_prints_three_lines(self) -> None:
+    def test_bare_install_prints_next_steps(self) -> None:
         code, out, _ = self.run_cli('install', 'codex', '--project', str(self.project))
         self.assertEqual(code, 0, out)
         lines = out.strip().splitlines()
-        self.assertEqual(len(lines), 3, out)
+        self.assertEqual(len(lines), 4, out)
         self.assertTrue(lines[0].startswith('changed: '))
         self.assertIn('restart Codex', lines[1])
         self.assertEqual(lines[2], 'undo: seamem-plugin uninstall codex')
+        self.assertEqual(lines[3], 'auto-ingest: seamem-plugin watch --harness codex')
         self.assertTrue((self.home / '.codex' / 'config.toml').is_file())
 
     def test_dry_run_prints_plan_json(self) -> None:
@@ -310,6 +314,7 @@ class CliOutputTests(SandboxCase):
         payload = json.loads(out)
         self.assertTrue(payload['dry_run'])
         self.assertEqual(payload['written'], [])
+        self.assertIn('auto-ingest: seamem-plugin watch --harness codex', payload['next_steps'])
         self.assertFalse((self.home / '.codex').exists())
         self.assertFalse(self.state.exists())
 

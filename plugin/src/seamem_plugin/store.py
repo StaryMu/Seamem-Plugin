@@ -202,6 +202,26 @@ class Store:
     def memories(self, limit: int = 50) -> list[sqlite3.Row]:
         return self.db.execute('SELECT * FROM memories ORDER BY id DESC LIMIT ?', (limit,)).fetchall()
 
+    def search_memories(self, query: str, limit: int = 200) -> list[tuple[sqlite3.Row, int]]:
+        """Recent notes that share at least one token with ``query``.
+
+        The score is the number of distinct query tokens found in the note, with
+        the same tokenizer as the BM25 index. Notes with no shared token are
+        never returned; ties keep the newest note first.
+        """
+        terms = set(tokenize(query or ''))
+        if not terms:
+            return []
+        matches: list[tuple[sqlite3.Row, int]] = []
+        for row in self.memories(limit):
+            overlap = terms & set(tokenize(str(row['text'])))
+            if overlap:
+                matches.append((row, len(overlap)))
+        matches.sort(key=lambda item: int(item[0]['id']), reverse=True)
+        matches.sort(key=lambda item: str(item[0]['created_at']), reverse=True)
+        matches.sort(key=lambda item: -item[1])
+        return matches
+
     # -- maintenance ----------------------------------------------------------
     def delete_session(self, session_id: str) -> int:
         row = self.db.execute('SELECT id FROM sessions WHERE session_id=?', (session_id,)).fetchone()

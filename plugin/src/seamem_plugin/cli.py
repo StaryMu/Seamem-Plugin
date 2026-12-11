@@ -67,6 +67,17 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_watch(args: argparse.Namespace) -> int:
+    """Poll Codex session files and build sessions that gained records."""
+    from . import watcher
+
+    cfg = _config(args.project, args.harness or 'codex')
+    summary = watcher.watch(cfg, harness=args.harness or 'codex',
+                            interval=args.interval, once=args.once)
+    print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
+    return 0
+
+
 def cmd_build(args: argparse.Namespace) -> int:
     from . import engine_bridge, shards
 
@@ -332,6 +343,13 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument('--path', required=True)
     ingest.add_argument('--session', default=None)
     ingest.set_defaults(func=cmd_ingest)
+
+    watch = sub.add_parser('watch', parents=[common],
+                           help='poll Codex session files and ingest new records')
+    watch.add_argument('--interval', type=float, default=5.0,
+                       help='seconds between scan cycles (default 5)')
+    watch.add_argument('--once', action='store_true', help='run one scan cycle and exit')
+    watch.set_defaults(func=cmd_watch)
 
     build = sub.add_parser('build', parents=[common], help='build SeaMem structure shards')
     build.add_argument('--session', default=None)

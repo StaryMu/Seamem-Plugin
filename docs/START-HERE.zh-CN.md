@@ -147,7 +147,7 @@ plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
 | `codex` | 备份后在 `~/.codex/config.toml` 中写入受管理的 `[mcp_servers.seamem]` 块；项目已启用 |
 | `deepseek` | 备份后在 `--config` 指定的配置中写入受管理的 `base_url` 条目（或 TOML 块）；项目已启用 |
 
-之后重启 harness。Codex 没有 Stop hook，因此需要显式摄入：`seamem-plugin ingest --path <session>.jsonl --harness codex`，然后 `seamem-plugin build --session <session-id>`。
+之后重启 harness。Codex 没有 Stop hook：运行 `seamem-plugin watch --harness codex` 轮询 `~/.codex/sessions`，自动增量摄入并构建分片；也可以显式摄入：`seamem-plugin ingest --path <session>.jsonl --harness codex`，然后 `seamem-plugin build --session <session-id>`。
 
 ### 工具与生命周期
 

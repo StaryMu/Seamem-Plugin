@@ -10,6 +10,14 @@
 
 **第一次来？** 先看 [docs/START-HERE.md](../docs/START-HERE.md)：项目由来、实测结果、安装后会有什么变化，以及插件的用法。
 
+## 最简单的安装
+
+把这句话发给你的编码 agent：
+
+> 按 `plugin/README.md` 从 https://github.com/StaryMu/Seamem-Plugin 安装 SeaMem；改动项目外文件前先问我。
+
+agent 会读仓库，并按自己的 harness 执行对应的一条命令。
+
 ## 快速开始：每个 harness 一条命令
 
 在希望 SeaMem 记住的项目中执行一条命令（按需选择 harness）：

@@ -133,7 +133,14 @@ def handle_message(message: Any) -> dict | None
   is the `error` code plus the `configure` hint. It has been tested against a fake Chat
   Completions backend only; no live endpoint has been run.
 - `seamem_search` is structure-backed: `shards.load_shards` ->
-  `recall.recall` -> `format.render`, plus a JSON trace.
+  `recall.recall` -> `format.render`, plus a JSON trace. It also reads recent
+  `memories` rows from the existing project store (read-only; a missing store is
+  never created), matches the query with `bm25.tokenize`, keeps notes with at
+  least one shared token, scores them by distinct matching tokens with recency
+  as the tiebreak, and merges them as `ref="memory:<id>"`,
+  `session_id="memory"`, `kind="note"`. The trace reports
+  `memories_scanned` and `memories_matched`; `seamem_remember` stays the only
+  tool that writes.
 - stdout carries protocol only; logs go to stderr.
 
 ### install.py + lifecycle.py
@@ -303,6 +310,29 @@ def escape_evidence(text: str) -> str
   escapes `</seamem-memory>`, `<seamem-memory ...>` and both
   `<system-reminder>` forms in evidence; one provenance line per item.
 
+### watcher.py
+
+```python
+def codex_home() -> Path
+def scan_sessions(codex_home: str | Path) -> list[Path]
+def watch(config: Config, *, harness: str = 'codex', interval: float = 5.0,
+          once: bool = False, max_cycles: int | None = None,
+          spawn: bool = True) -> dict
+```
+
+- Codex has no Stop hook, so the watcher supplies the same pipeline: for every
+  `*.jsonl` under `<CODEX_HOME>/sessions` (recursive, newest first) read
+  `Store.offset(session_key)`, call `parsers.codex.parse` incrementally, insert
+  new records and persist offsets with `Store.set_offset`.
+- A session that gained records gets one detached build exactly like the Stop
+  hook: `[sys.executable, bin/seamem-plugin, 'build', '--session', sid,
+  '--project', cfg.project_root, '--harness', 'codex']` with
+  `stdout/stderr=DEVNULL` and `start_new_session=True`. `spawn=False` starts
+  nothing; `once=True` and `max_cycles` bound the loop for tests.
+- The summary reports `files_scanned`, `records_inserted`, `sessions_built`,
+  `sessions_gained`, `cycles` and `errors`. It imports no engine modules and
+  never writes a harness config.
+
 ### parsers/
 
 ```python
@@ -324,6 +354,7 @@ def parse(path, *, byte_offset=0, line_offset=0, max_lines=4000)
 seamem-plugin hook <session-start|user-prompt-submit|stop|pre-compact>
 seamem-plugin mcp
 seamem-plugin ingest [--path P] [--harness H]
+seamem-plugin watch --harness codex [--interval 5] [--once]
 seamem-plugin build [--session ID|--all] [--force]
 seamem-plugin recall --query Q [--budget N] [--items K] [--json]
 seamem-plugin stats [--json]

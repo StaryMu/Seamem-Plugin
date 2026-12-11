@@ -147,7 +147,7 @@ plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
 | `codex` | a managed `[mcp_servers.seamem]` block in `~/.codex/config.toml` after a backup; project enabled |
 | `deepseek` | a managed `base_url` entry (or TOML block) in the config named by `--config`, after a backup; project enabled |
 
-Restart the harness afterwards. For Codex there is no Stop hook, so ingest explicitly with `seamem-plugin ingest --path <session>.jsonl --harness codex`, then `seamem-plugin build --session <session-id>`.
+Restart the harness afterwards. For Codex there is no Stop hook: run `seamem-plugin watch --harness codex` to poll `~/.codex/sessions`, ingest new records and build shards automatically; or ingest explicitly with `seamem-plugin ingest --path <session>.jsonl --harness codex`, then `seamem-plugin build --session <session-id>`.
 
 ### Tools and lifecycle
 

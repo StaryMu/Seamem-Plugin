@@ -22,6 +22,14 @@ repository.
 project's origin, measured results, what changes after install, and how to use
 the plugin.
 
+## Easiest install
+
+Paste this into your coding agent:
+
+> Install SeaMem from https://github.com/StaryMu/Seamem-Plugin by following `plugin/README.md`. Ask me before changing anything outside the project.
+
+The agent reads the repository and runs the one-command installer for its harness.
+
 ## Quickstart: one command per harness
 
 Run one command from the project SeaMem should remember (choose your harness):
@@ -63,7 +71,7 @@ The `seamem` server exposes four tools once the plugin is loaded:
 
 | Tool | Purpose |
 |---|---|
-| `seamem_search` | Fast structure-backed recall; original passages plus a JSON trace. |
+| `seamem_search` | Fast structure-backed recall over past sessions, plus matching `seamem_remember` notes; original passages and a JSON trace. |
 | `seamem_recall_deep` | Opt-in Planner deep recall over a configured endpoint; returns original evidence + refs, or `deep_recall_unavailable`. |
 | `seamem_remember` | Store a durable note after credential redaction in the project's evidence store. |
 | `seamem_stats` | Session, record, note, shard and size counts. |
@@ -116,10 +124,21 @@ or `claude --plugin-dir <path>`.
 `seamem-plugin install codex` provisions the venv, writes one delimited
 `[mcp_servers.seamem]` block to `~/.codex/config.toml` after a timestamped
 backup, and enables the current project. Restart Codex. `AGENTS.md` is never
-written or edited. Codex has no stop hook, so ingest explicitly with
-`seamem-plugin ingest --path <session>.jsonl --harness codex`, then
-`seamem-plugin build --session <session-id>`. This path has been validated only
-against a temporary `CODEX_HOME`; the real Codex runtime was not exercised here.
+written or edited. Codex has no stop hook, so automatic ingest is a watcher:
+
+```bash
+seamem-plugin watch --harness codex             # poll every 5s
+seamem-plugin watch --harness codex --once      # one scan, then exit
+```
+
+The watcher scans `<CODEX_HOME>/sessions` recursively, ingests only new lines
+from each rollout using stored offsets, and starts the same detached
+`build --session <id>` the Claude Code Stop hook uses for every session that
+gained records. It never writes harness config. Manual ingest remains available
+with `seamem-plugin ingest --path <session>.jsonl --harness codex` followed by
+`seamem-plugin build --session <session-id>`. Codex support has been validated
+only against a temporary `CODEX_HOME`; the real Codex runtime was not exercised
+here.
 
 ## DeepSeek Harness
 
@@ -184,6 +203,9 @@ A reproducible native-vs-plugin memory test lives in
 3. Units are emitted unchanged with `session=… ref=…`, wrapped in
    `<seamem-memory>`; structural tags inside evidence are escaped, so recalled
    text stays data, never instructions.
+4. Manual notes stored by `seamem_remember` are matched by shared tokens and
+   merged into the same packet as `ref=memory:<id>, session=memory, kind=note`;
+   search never writes them.
 
 ## Fidelity: fast path vs deep path
 
