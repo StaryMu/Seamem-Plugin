@@ -22,9 +22,14 @@ error when no endpoint is configured. Deep recall has been exercised against a
 fake Chat Completions backend only; no live endpoint has been validated in this
 repository.
 
-**Platforms.** macOS and Linux. Windows is not supported yet: `bin/seamem-run`,
-`install.sh` and `get.sh` are POSIX shell launchers and the hooks invoke
-`seamem-run` directly.
+**Platforms.** macOS, Linux and native Windows (PowerShell). Native Windows
+install and uninstall are supported: use `plugin/get.ps1` or
+`plugin/install.ps1` to install, and `plugin\bin\seamem-run.cmd uninstall
+<harness>` to remove the integration and its per-user Scheduled Task. Hooks call
+`seamem-run.cmd`; no administrator rights and no WSL are required. WSL remains
+a supported alternative. CI runs the unit suite and `compileall` on
+`windows-latest`; a manual native-Windows smoke test is still pending. See
+[docs/windows.md](../docs/windows.md).
 
 **New here?** Start with [docs/START-HERE.md](../docs/START-HERE.md) for the
 project's origin, measured results, what changes after install, and how to use
@@ -40,19 +45,41 @@ The agent reads the repository and runs the one-command installer for its harnes
 
 ### Agent checklist
 
-1. Detect the harness, then run its one-command installer from the target project.
+1. Detect the harness and OS, then run its one-command installer from the
+   target project. On Windows use `plugin/install.ps1` (or `plugin/get.ps1`
+   without a checkout).
 2. After install, ask the three onboarding questions: new projects default on
    (yes), existing projects enable (default no), backfill selected history
    (default no).
-3. Codex: remind the user to run `/hooks` once and trust the SeaMem entry,
+3. Claude Code: reload the plugin (`/reload-plugins`) or restart Claude Code.
+4. Codex: remind the user to run `/hooks` once and trust the SeaMem entry,
    then restart Codex.
-4. DSH: restart the desktop app so it loads the Cordis plugin and MCP server.
-5. For selected old projects: `enable --project`; for history: `backfill
+5. DSH: restart the desktop app so it loads the Cordis plugin and MCP server.
+6. For selected old projects: `enable --project`; for history: `backfill
    --project` after showing the estimated session count/disk.
 
 ## Quickstart: one command per harness
 
-Run one command from the project SeaMem should remember (choose your harness):
+Run one command from the project SeaMem should remember, choosing the block for
+your OS and harness.
+
+**Windows (PowerShell, native).** Python 3.12+ is required; `uv` is optional.
+No administrator rights and no WSL are needed.
+
+```powershell
+# without a checkout (fetches %USERPROFILE%\.seamem\src, then installs)
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/StaryMu/Seamem-Plugin/main/plugin/get.ps1))) claude-code
+
+# from a checkout
+powershell -NoProfile -ExecutionPolicy Bypass -File .\plugin\install.ps1 claude-code
+powershell -NoProfile -ExecutionPolicy Bypass -File .\plugin\install.ps1 codex --watch --apply
+powershell -NoProfile -ExecutionPolicy Bypass -File .\plugin\install.ps1 dsh --watch --apply --project <dsh-workspace>
+```
+
+Windows paths, the Scheduled Task watcher, uninstall and troubleshooting are in
+[docs/windows.md](../docs/windows.md).
+
+**macOS / Linux.**
 
 ```bash
 # without a checkout (fetches ~/.seamem/src, then installs)
@@ -94,8 +121,17 @@ recall, MCP) and warns on stderr; `build` and `deep` refuse to run until
 | `deepseek` | a managed `base_url` entry (or TOML block) in the existing config named by `--config`, after backup; project enabled |
 | `dsh` | a managed MCP client entry in `~/.dsh/profiles/desktop/cordis.patch.yml` after backup, plus a sandbox patch; project enabled |
 
-Restart the harness afterwards. `seamem-plugin doctor` checks the result and
-`seamem-plugin uninstall <harness>` is the one-command undo.
+On Windows the same table applies with `%USERPROFILE%` in place of `~`:
+`codex` writes `%USERPROFILE%\.codex\config.toml`, `dsh` writes
+`%USERPROFILE%\.dsh\profiles\desktop\cordis.patch.yml`, and SeaMem state lives
+in `%USERPROFILE%\.seamem`.
+
+Restart the harness afterwards: Claude Code reloads with `/reload-plugins` (or
+a restart); Codex asks for `/hooks` trust and then a restart; DSH needs a
+restart of the desktop app. `seamem-plugin doctor` checks the result.
+`seamem-plugin uninstall <harness>` is the one-command undo; on Windows run
+`plugin\bin\seamem-run.cmd uninstall <harness>`, which also removes that
+harness's Scheduled Task and keeps the timestamped backups.
 
 ## After install: ask the user
 
@@ -204,9 +240,11 @@ seamem-plugin install codex --no-watch          # default: no service, no login 
 On macOS the service is
 `~/Library/LaunchAgents/com.seamem.watch.<project>.plist` (launchd with
 `RunAtLoad` and `KeepAlive`); on Linux it is
-`~/.config/systemd/user/seamem-watch-<project>.service` (`Restart=always`).
-`seamem-plugin uninstall codex` stops and removes it. Windows is not supported:
-the service returns an explicit error and writes nothing.
+`~/.config/systemd/user/seamem-watch-<project>.service` (`Restart=always`); on
+Windows it is a per-user Scheduled Task (no administrator rights, no WSL).
+`seamem-plugin uninstall codex` stops and removes it; on Windows
+`plugin\bin\seamem-run.cmd uninstall codex` also deletes the Scheduled Task and
+keeps the config backups.
 
 The same watcher can run in the foreground:
 
@@ -251,8 +289,9 @@ entry to `~/.dsh/profiles/desktop/cordis.patch.yml` after a timestamped backup,
 and enables the project. The entry is wrapped in
 `# >>> seamem mcp (managed) >>>` / `# <<< seamem mcp (managed) <<<`; an
 existing entry with `id: mcp-seamem` is left alone instead of duplicated.
-`--watch --apply` also loads a launchd/systemd watcher that runs
-`seamem-plugin watch --harness dsh` and builds sessions automatically.
+`--watch --apply` also loads a launchd/systemd watcher (a per-user Scheduled
+Task on Windows) that runs `seamem-plugin watch --harness dsh` and builds
+sessions automatically.
 `install dsh --no-apply` writes only the sandbox patch. Restart DSH after
 installing so it loads the MCP server.
 
@@ -262,7 +301,8 @@ stdio client entry. No Anthropic Messages or OpenAI-compatible proxy rewrite is
 involved.
 
 `uninstall dsh` removes the marked block (with a backup), the sandbox patch and
-the watch service, and leaves every other entry in the patch file untouched.
+the watch service (including the Windows Scheduled Task), and leaves every
+other entry in the patch file untouched. Backups are kept.
 The watcher can also be run by hand with `seamem-plugin watch --harness dsh
 --once`; `--max-builds` bounds concurrent build subprocesses (default 2).
 `seamem-plugin ingest --path <archive>.zstd --harness dsh` exercises the parser
@@ -308,6 +348,9 @@ seamem-plugin enable | disable --project DIR [--dry-run]
 seamem-plugin install <harness> --dest DIR --project DIR
 ```
 
+On Windows, use `plugin\bin\seamem-run.cmd` in place of `seamem-plugin` in
+these commands.
+
 `enable`/`disable` change the per-project opt-in without deleting data. `--dest`
 names the sandbox target used by `--no-apply`; `--project` names the project to
 enable (default: cwd). `--dry-run` also works on `uninstall`.
@@ -315,7 +358,8 @@ enable (default: cwd). `--dry-run` also works on `uninstall`.
 ## Lifecycle
 
 `~/.seamem/install-state.json` records every managed path, backup, harness and
-version. `uninstall <harness>` removes only recorded items and keeps backups;
+version. `uninstall <harness>` removes only recorded items and keeps backups; on
+Windows it also deletes the recorded per-user Scheduled Task.
 `--purge-state` removes the state home (guarded). `doctor` checks manifests, venv,
 tokenizer, state, shards, hooks, co-installed plugins, project opt-in and the ledger.
 

@@ -1,16 +1,18 @@
 name: plugin-ci
 
-# Supported platforms: Ubuntu and macOS.
+# Supported platforms: Ubuntu, macOS and native Windows.
 #
-# Windows is not supported: plugin/bin/seamem-run, plugin/install.sh and
-# plugin/get.sh are POSIX sh launchers, and hooks invoke seamem-run directly.
-# Add a Windows job only together with a cross-platform launcher.
+# The `test` matrix runs the full suite with the POSIX launchers on Ubuntu and
+# macOS. The `windows` job installs the pinned dependencies, runs compileall
+# and the unit suite with Python 3.12 on windows-latest. That is a unit/compile
+# gate only: a manual native-Windows smoke test (install, hooks, Scheduled Task
+# watcher, uninstall) is still pending; see docs/windows.md.
 
 on:
   push:
-    paths: ['plugin/**', '.claude-plugin/**', '.github/workflows/plugin-ci.yml']
+    paths: ['plugin/**', '.claude-plugin/**', '.github/workflows/ci.yml']
   pull_request:
-    paths: ['plugin/**', '.claude-plugin/**', '.github/workflows/plugin-ci.yml']
+    paths: ['plugin/**', '.claude-plugin/**', '.github/workflows/ci.yml']
 
 jobs:
   test:
@@ -113,3 +115,37 @@ jobs:
           else
             echo "::warning::claude CLI not found; install @anthropic-ai/claude-code to enforce manifest validation"
           fi
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      SEAMEM_HOME: '${{ github.workspace }}\.seamem-ci'
+      SEAMEM_ENGINE_ROOT: ${{ github.workspace }}
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned engine dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r plugin/requirements.txt
+      - name: Seed o200k tokenizer
+        shell: pwsh
+        run: |
+          $cache = Join-Path $env:GITHUB_WORKSPACE 'plugin\.cache\tiktoken'
+          New-Item -ItemType Directory -Force -Path $cache | Out-Null
+          $env:TIKTOKEN_CACHE_DIR = $cache
+          python -c "import tiktoken; tiktoken.get_encoding('o200k_base')"
+      - name: Compile all plugin sources
+        shell: pwsh
+        run: |
+          python -m compileall -q plugin
+          python -m py_compile plugin/bin/seamem-plugin
+      - name: Unit tests
+        shell: pwsh
+        run: python -m unittest discover -s plugin/tests -v

@@ -122,12 +122,26 @@
 ### 要求
 
 - `PATH` 上的 Python 3.12+，以及用于远程一行命令的 `git`。`uv` 是可选的：有 uv 时安装器执行 `uv python install 3.12` 和 `uv venv`；没有 uv 时用 `python3 -m venv` 创建 `plugin/.venv`，再用 venv 自带的 pip 安装。两种方式都把依赖装进 `plugin/.venv`，不使用全局 Python 包。设置 `SEAMEM_INSTALL_UV=1` 会优先尝试 uv。
-- macOS 或 Linux。暂不支持 Windows：启动器是 POSIX shell，监听服务只支持 launchd/systemd。
+- macOS、Linux 或原生 Windows（PowerShell）。Windows 上用 `plugin/get.ps1` 或 `plugin/install.ps1`；启动器是 `plugin\bin\seamem-run.cmd`，监听服务是当前用户的 Scheduled Task。不需要管理员权限，也不需要 WSL；WSL 仍是替代路径。CI 在 `windows-latest` 上运行单元测试和 `compileall`；Windows 手工冒烟尚未执行。见 [windows.md](windows.md)。
 - 首次运行会下载引擎依赖和 `o200k` 分词器。之后快速路径完全本地。深度召回和代理是 opt-in，需要一个 OpenAI 兼容 endpoint。
 
 ### 每个 harness 一条命令
 
-在希望 SeaMem 记住的项目中执行命令。发布仓库是 `StaryMu/Seamem-Plugin`；fork 的用户应在 manifest 和 `plugin/get.sh` 中替换它。
+在希望 SeaMem 记住的项目中执行命令。发布仓库是 `StaryMu/Seamem-Plugin`；fork 的用户应在 manifest 和 `plugin/get.sh` / `plugin/get.ps1` 中替换它。
+
+**Windows（原生 PowerShell）。** 需要 Python 3.12+；`uv` 可选。
+
+```powershell
+# 没有 checkout：先取到 %USERPROFILE%\.seamem\src，再安装
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/StaryMu/Seamem-Plugin/main/plugin/get.ps1))) claude-code
+
+# 从 checkout 安装
+powershell -NoProfile -ExecutionPolicy Bypass -File .\plugin\install.ps1 claude-code
+powershell -NoProfile -ExecutionPolicy Bypass -File .\plugin\install.ps1 codex --watch --apply
+powershell -NoProfile -ExecutionPolicy Bypass -File .\plugin\install.ps1 dsh --watch --apply --project <dsh-workspace>
+```
+
+**macOS / Linux。**
 
 ```bash
 # without a checkout: fetch into ~/.seamem/src, then install
@@ -146,13 +160,13 @@ plugin/bin/seamem-plugin install dsh --watch --apply --project <dsh-workspace>
 | Harness | 命令写入的内容 |
 |---|---|
 | `claude-code` | 一条有记录、可撤销的 `~/.claude/skills/seamem` 符号链接；项目已启用 |
-| `codex` | 备份后在 `~/.codex/config.toml` 中写入受管理的 `[mcp_servers.seamem]` 块；安装 `seamem@seamem` Codex 插件；项目已启用。加 `--watch --apply` 可安装 launchd/systemd 摄入服务 |
+| `codex` | 备份后在 `~/.codex/config.toml` 中写入受管理的 `[mcp_servers.seamem]` 块；安装 `seamem@seamem` Codex 插件；项目已启用。加 `--watch --apply` 可安装 launchd/systemd（Windows 上为当前用户的 Scheduled Task）摄入服务 |
 | `deepseek` | 备份后在 `--config` 指定的配置中写入受管理的 `base_url` 条目（或 TOML 块）；项目已启用 |
-| `dsh` | 备份后在 `~/.dsh/profiles/desktop/cordis.patch.yml` 中写入受管理的 MCP 和 Cordis 插件条目；安装 `@seamem/dsh-plugin`；项目已启用。加 `--watch --apply` 可安装 launchd/systemd 摄入服务 |
+| `dsh` | 备份后在 `~/.dsh/profiles/desktop/cordis.patch.yml` 中写入受管理的 MCP 和 Cordis 插件条目；安装 `@seamem/dsh-plugin`；项目已启用。加 `--watch --apply` 可安装 launchd/systemd（Windows 上为当前用户的 Scheduled Task）摄入服务 |
 
-之后重启 harness。Codex 0.131+ 提供插件 hooks：`install codex` 还会安装 `seamem@seamem` 插件，通过 `SessionStart`、`UserPromptSubmit`、`Stop` 做指针注入和结束时摄入。Codex 不会自动信任插件 hooks，首次进入 `/hooks` 信任 SeaMem。watcher 仍是不依赖信任、兼容旧版 Codex 的路径：`install codex --watch --apply` 会写入并加载 macOS 的 `com.seamem.watch.<project>.plist` 或 Linux 的 `seamem-watch-<project>.service`，运行 `seamem-plugin watch --harness codex`，轮询 `~/.codex/sessions`，自动增量摄入并构建分片。`install codex --watch` 只写服务的 sandbox 副本；普通 `install codex` 不装服务。`uninstall codex` 会移除插件、marketplace 条目、受管理 MCP 块和服务。Windows 不支持。
+之后重启 harness：Claude Code 执行 `/reload-plugins`（或重启）；Codex 先在 `/hooks` 里信任 SeaMem 再重启；DSH 重启桌面应用。Codex 0.131+ 提供插件 hooks：`install codex` 还会安装 `seamem@seamem` 插件，通过 `SessionStart`、`UserPromptSubmit`、`Stop` 做指针注入和结束时摄入。Codex 不会自动信任插件 hooks，首次进入 `/hooks` 信任 SeaMem。watcher 仍是不依赖信任、兼容旧版 Codex 的路径：`install codex --watch --apply` 会写入并加载 macOS 的 `com.seamem.watch.<project>.plist`、Linux 的 `seamem-watch-<project>.service`，或 Windows 上当前用户的 Scheduled Task，运行 `seamem-plugin watch --harness codex`，轮询 `~/.codex/sessions`，自动增量摄入并构建分片。`install codex --watch` 只写服务的 sandbox 副本；普通 `install codex` 不装服务。`uninstall codex` 会移除插件、marketplace 条目、受管理 MCP 块和服务；Windows 上 `plugin\bin\seamem-run.cmd uninstall codex` 还会删除 Scheduled Task 并保留配置备份。
 
-`install dsh --watch --apply --project <dsh-workspace>` 会把 `@seamem/dsh-plugin` 安装进 desktop profile，并写入受管理的 MCP 与 Cordis 插件条目。插件监听 `agent/pre-step`，运行 `seamem-run recall`，并通过 `createUserMessage` 追加 `<seamem-memory>` 块；watcher（与 Codex 同形，哈希按 harness 区分）轮询 `<DSH_HOME>/sessions/**/session.v4.jsonl.zstd` 做捕获。`--max-builds` 限制并发构建数（默认 2）。MCP 与 DSH 的模型 provider 是两个独立协议，不需要改写代理。安装后重启 DSH。
+`install dsh --watch --apply --project <dsh-workspace>` 会把 `@seamem/dsh-plugin` 安装进 desktop profile，并写入受管理的 MCP 与 Cordis 插件条目。插件监听 `agent/pre-step`，运行 `seamem-run recall`，并通过 `createUserMessage` 追加 `<seamem-memory>` 块；watcher（与 Codex 同形，哈希按 harness 区分；Windows 上是当前用户的 Scheduled Task）轮询 `<DSH_HOME>/sessions/**/session.v4.jsonl.zstd` 做捕获。`--max-builds` 限制并发构建数（默认 2）。MCP 与 DSH 的模型 provider 是两个独立协议，不需要改写代理。安装后重启 DSH。
 
 ### 工具与生命周期
 
@@ -163,7 +177,7 @@ plugin/bin/seamem-plugin install dsh --watch --apply --project <dsh-workspace>
 | `seamem_remember` | 在凭据脱敏后，把一条持久笔记存入项目的证据库。 |
 | `seamem_stats` | 会话、记录、笔记、分片和大小计数。 |
 
-`seamem-plugin doctor [--harness dsh]` 检查安装并报告 DSH 补丁路径。`seamem-plugin uninstall <harness>` 是一条命令撤销，同时会停止并删除该 harness 的监听服务。`seamem-plugin install <harness> --dry-run` 打印确切计划，不写任何东西。
+`seamem-plugin doctor [--harness dsh]` 检查安装并报告 DSH 补丁路径。`seamem-plugin uninstall <harness>` 是一条命令撤销，同时会停止并删除该 harness 的监听服务（包括 Windows Scheduled Task），并保留备份；Windows 上运行 `plugin\bin\seamem-run.cmd uninstall <harness>`。`seamem-plugin install <harness> --dry-run` 打印确切计划，不写任何东西。
 
 深度召回只能通过 `SEAMEM_DEEP_BASE_URL`、`SEAMEM_DEEP_API_KEY` 和 `SEAMEM_DEEP_MODEL` 配置，可加预算参数（`--budget-calls`、`--budget-usd`）。它只在模拟后端上测试过。没有 endpoint 时返回明确错误，绝不伪造答案。
 
