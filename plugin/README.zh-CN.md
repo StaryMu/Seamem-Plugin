@@ -6,9 +6,9 @@
 
 ## 原理
 
-[![中文智能体记忆工作流图](../docs/assets/principle.zh.png)](https://arxiv.org/html/2612.13756v1)
+[![中文智能体记忆工作流图](../docs/assets/principle.zh.svg)](https://arxiv.org/html/2612.13756v1)
 
-中文智能体记忆工作流图（据 [SeaMem 论文](https://arxiv.org/html/2612.13756v1) Figure 3）；仓库首页有完整解释、具体召回案例和[原生 vs 插件实测](../README.zh-CN.md#实测效果)。
+据 [SeaMem 论文](https://arxiv.org/html/2612.13756v1) Figure 3 重绘；仓库首页有论文原图、完整解释、具体召回案例和[原生 vs 插件实测](../README.zh-CN.md#实测效果)。
 
 **v1.1 对外接口。** MCP 工具是默认集成方式。每个 harness 一条安装命令，为当前项目启用 SeaMem。快速召回不调用任何模型，完全在本地完成。可选的深度召回在配置好的 OpenAI 兼容 endpoint 上运行引擎真实的构建流程和 Planner，未配置 endpoint 时返回明确错误。深度召回只在模拟的 Chat Completions 后端上验证过；本仓库没有验证过任何真实 endpoint。
 

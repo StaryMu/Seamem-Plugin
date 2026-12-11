@@ -10,10 +10,19 @@ original text with provenance; nothing is summarized into a lossy memory.
 
 ## How it works
 
+### Paper principle
+
+[![SeaMem paper Figure 3](docs/assets/paper-principle.en.png)](https://arxiv.org/html/2612.13756v1)
+
+*Original Figure 3 from the [SeaMem paper](https://arxiv.org/html/2612.13756v1)
+(arXiv:2612.13756): construction on the left, one tool-calling loop in the
+middle, and the Reader's answer from original records on the right.*
+
+### Redrawn principle
+
 [![How SeaMem works](docs/assets/principle.en.svg)](https://arxiv.org/html/2612.13756v1)
 
-*Adapted from Figure 3 of the [SeaMem paper](https://arxiv.org/html/2612.13756v1)
-(arXiv:2612.13756); [original paper figure](docs/assets/paper-figure3.png).*
+*Adapted from Figure 3 of the [SeaMem paper](https://arxiv.org/html/2612.13756v1).*
 
 **How to read it.**
 - **Construction (left).** Fixed rules draw Owner boundaries before any question

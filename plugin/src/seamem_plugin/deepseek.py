@@ -20,6 +20,7 @@ import shlex
 import time
 from typing import Any
 
+from . import platform_commands
 from . import format as renderer
 from .model import RecallPacket, Record
 from .redact import redact
@@ -239,7 +240,7 @@ def install_plan(plugin_root: str | Path, *, config_path: str | Path | None = No
     """
     root = Path(plugin_root).expanduser().absolute()
     target_upstream = str(upstream or DEFAULT_UPSTREAM)
-    run_path = root / 'bin' / 'seamem-run'
+    run_path = platform_commands.launcher_path(root)
     command = [str(run_path), 'proxy', '--upstream', target_upstream,
                '--port', str(PROXY_PORT)]
     sandbox_path = _state_home() / 'sandbox' / HARNESS / 'deepseek.json'

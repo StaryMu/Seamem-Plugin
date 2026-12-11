@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="650" viewBox="0 0 1200 650" role="img" aria-labelledby="title desc">
+  <title id="title">SeaMem 原理</title>
+  <desc id="desc">构建在任何问题出现前完成：固定规则划 Owner 边界，每个 Owner 写一条描述，原文保留。访问是一条 tool-calling loop：Planner 选择 retrieve 或 survey，Organizer 守住预算，Reader 基于原始记录回答。</desc>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>
+  </defs>
+  <rect width="1200" height="650" fill="#f8fafc"/>
+  <text x="40" y="50" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="30" font-weight="800" fill="#0f172a">SeaMem 原理</text>
+  <text x="40" y="78" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="15" fill="#64748b">据论文 Figure 3 重绘 · 构建一次；访问时 retrieve 或 survey；答案来自原文</text>
+  <text x="1160" y="50" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12" fill="#94a3b8">arXiv:2612.13756</text>
+
+  <rect x="40" y="105" width="350" height="420" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="64" y="140" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="18" font-weight="800" fill="#0f172a">1 · 记忆构建</text>
+  <text x="64" y="162" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12" fill="#64748b">问题出现前完成；边界由固定规则决定。</text>
+  <rect x="64" y="180" width="302" height="86" rx="10" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="80" y="204" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="14" font-weight="700" fill="#334155">历史会话</text>
+  <text x="80" y="224" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12" fill="#64748b">原文保留，不先摘要</text>
+  <rect x="80" y="236" width="50" height="18" rx="9" fill="#e2e8f0"/><text x="105" y="249" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#475569">A</text>
+  <rect x="138" y="236" width="50" height="18" rx="9" fill="#e2e8f0"/><text x="163" y="249" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#475569">B</text>
+  <rect x="196" y="236" width="50" height="18" rx="9" fill="#e2e8f0"/><text x="221" y="249" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#475569">C</text>
+  <rect x="254" y="236" width="50" height="18" rx="9" fill="#e2e8f0"/><text x="279" y="249" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#475569">D</text>
+  <line x1="215" y1="266" x2="215" y2="292" stroke="#64748b" stroke-width="2" marker-end="url(#arr)"/>
+  <rect x="64" y="298" width="302" height="150" rx="10" fill="#ecfeff" stroke="#67e8f9"/>
+  <text x="80" y="322" font-family="Inter, sans-serif" font-size="14" font-weight="700" fill="#0e7490">固定规则划 Owner 边界</text>
+  <text x="80" y="344" font-family="Inter, sans-serif" font-size="12" fill="#155e75">每个 Owner 一条 ≤200 词描述</text>
+  <text x="80" y="364" font-family="Inter, sans-serif" font-size="12" fill="#155e75">原文留在子节点；描述</text>
+  <text x="80" y="380" font-family="Inter, sans-serif" font-size="12" fill="#155e75">不替代原文</text>
+  <rect x="80" y="392" width="62" height="22" rx="6" fill="#ffffff" stroke="#67e8f9"/><text x="111" y="407" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#0e7490">Owner A</text>
+  <rect x="150" y="392" width="62" height="22" rx="6" fill="#ffffff" stroke="#67e8f9"/><text x="181" y="407" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#0e7490">Owner B</text>
+  <rect x="220" y="392" width="62" height="22" rx="6" fill="#ffffff" stroke="#67e8f9"/><text x="251" y="407" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#0e7490">Owner C</text>
+  <rect x="290" y="392" width="62" height="22" rx="6" fill="#ffffff" stroke="#67e8f9"/><text x="321" y="407" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#0e7490">Owner D</text>
+  <text x="80" y="434" font-family="Inter, sans-serif" font-size="12" fill="#64748b">目录列出全部 Owner，供访问</text>
+  <text x="64" y="492" font-family="Inter, sans-serif" font-size="12" font-style="italic" fill="#94a3b8">只构建一次；新会话增量追加</text>
+
+  <rect x="410" y="105" width="500" height="420" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="434" y="140" font-family="Inter, sans-serif" font-size="18" font-weight="800" fill="#0f172a">2 · 记忆访问</text>
+  <text x="434" y="162" font-family="Inter, sans-serif" font-size="12" fill="#64748b">一条 tool-calling loop；Planner 是唯一做决定的组件</text>
+  <rect x="434" y="180" width="150" height="76" rx="10" fill="#fff7ed" stroke="#fdba74"/>
+  <text x="509" y="205" text-anchor="middle" font-family="Inter, sans-serif" font-size="14" font-weight="800" fill="#9a3412">Planner</text>
+  <text x="509" y="224" text-anchor="middle" font-size="11" font-family="Inter, sans-serif" fill="#9a3412">做决定，≤12 轮</text>
+  <line x1="584" y1="218" x2="616" y2="218" stroke="#64748b" stroke-width="2" marker-end="url(#arr)"/>
+  <rect x="622" y="176" width="264" height="190" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="638" y="200" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#334155">工具</text>
+  <rect x="638" y="212" width="232" height="40" rx="7" fill="#ecfeff" stroke="#67e8f9"/>
+  <text x="650" y="230" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#0e7490">retrieve · 有线索</text>
+  <text x="650" y="245" font-family="Inter, sans-serif" font-size="10" fill="#155e75">在一个 Owner 内读；记录可指向下一个</text>
+  <rect x="638" y="258" width="232" height="38" rx="7" fill="#f0fdf4" stroke="#86efac"/>
+  <text x="650" y="275" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#166534">survey · 无线索</text>
+  <text x="650" y="289" font-family="Inter, sans-serif" font-size="10" fill="#166534">每个 Owner 分一份预算</text>
+  <text x="650" y="318" font-family="Inter, sans-serif" font-size="10" fill="#64748b">browse · review · finish · global search</text>
+  <rect x="434" y="380" width="214" height="96" rx="10" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="450" y="404" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#334155">组织器</text>
+  <text x="450" y="423" font-family="Inter, sans-serif" font-size="10" fill="#64748b">固定代码，无模型调用</text>
+  <text x="450" y="441" font-family="Inter, sans-serif" font-size="10" fill="#64748b">列 Owner · 发首批记录</text>
+  <text x="450" y="457" font-family="Inter, sans-serif" font-size="10" fill="#64748b">执行调用 · 守住预算</text>
+  <line x1="648" y1="428" x2="660" y2="428" stroke="#64748b" stroke-width="2" marker-end="url(#arr)"/>
+  <rect x="664" y="380" width="222" height="96" rx="10" fill="#0f172a"/>
+  <text x="680" y="404" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#67e8f9">证据</text>
+  <text x="680" y="423" font-family="Inter, sans-serif" font-size="10" fill="#e2e8f0">只交付原始记录</text>
+  <text x="680" y="441" font-family="Inter, sans-serif" font-size="10" fill="#e2e8f0">描述放在旁边，</text>
+  <text x="680" y="457" font-family="Inter, sans-serif" font-size="10" fill="#e2e8f0">绝不替代原文</text>
+  <text x="434" y="500" font-family="Inter, sans-serif" font-size="11" fill="#94a3b8">Planner 决定；Organizer 执行；Reader 回答</text>
+
+  <rect x="930" y="105" width="230" height="420" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="954" y="140" font-family="Inter, sans-serif" font-size="18" font-weight="800" fill="#0f172a">3 · 回答</text>
+  <text x="954" y="162" font-family="Inter, sans-serif" font-size="12" fill="#64748b">Reader 只看原始记录</text>
+  <rect x="954" y="182" width="182" height="132" rx="10" fill="#fff7ed" stroke="#fdba74"/>
+  <text x="970" y="206" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#9a3412">有线索</text>
+  <text x="970" y="226" font-family="Inter, sans-serif" font-size="11" fill="#9a3412">retrieve 进入一个 Owner</text>
+  <text x="970" y="248" font-family="Inter, sans-serif" font-size="11" fill="#9a3412">schedule → dates</text>
+  <text x="970" y="270" font-family="Inter, sans-serif" font-size="11" fill="#9a3412">读取计划里的日期</text>
+  <text x="970" y="294" font-family="Inter, sans-serif" font-size="11" fill="#166534">✓ 原文 + 出处</text>
+  <rect x="954" y="330" width="182" height="132" rx="10" fill="#f0fdf4" stroke="#86efac"/>
+  <text x="970" y="354" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#166534">无线索</text>
+  <text x="970" y="374" font-family="Inter, sans-serif" font-size="11" fill="#166534">survey 每个 Owner 一条</text>
+  <text x="970" y="396" font-family="Inter, sans-serif" font-size="11" fill="#166534">覆盖全部要求</text>
+  <text x="970" y="418" font-family="Inter, sans-serif" font-size="11" fill="#166534">不只押最相似的池子</text>
+  <text x="970" y="442" font-family="Inter, sans-serif" font-size="11" fill="#166534">✓ 原文 + 出处</text>
+  <text x="954" y="492" font-family="Inter, sans-serif" font-size="11" font-style="italic" fill="#94a3b8">同一套结构，两种读法</text>
+
+  <rect x="40" y="558" width="1120" height="42" rx="21" fill="#e0f2fe"/>
+  <text x="600" y="585" text-anchor="middle" font-family="Inter, sans-serif" font-size="15" font-weight="600" fill="#075985">构建一次 · Planner 选择 retrieve / survey · Organizer 守预算 · Reader 回答原文</text>
+</svg>

@@ -31,6 +31,8 @@ def _store(cfg):
 def cmd_hook(args: argparse.Namespace) -> int:
     from . import hooks
 
+    if getattr(args, 'harness', None):
+        os.environ['SEAMEM_HARNESS'] = args.harness
     return hooks.main(args.event)
 
 
@@ -300,8 +302,10 @@ def build_parser() -> argparse.ArgumentParser:
                         choices=('claude-code', 'codex', 'deepseek', 'dsh'))
     sub = parser.add_subparsers(dest='command', required=True)
 
-    hook = sub.add_parser('hook', help='handle one Claude Code hook event on stdin')
+    hook = sub.add_parser('hook', help='handle one harness hook event on stdin')
     hook.add_argument('event', choices=('session-start', 'user-prompt-submit', 'stop', 'pre-compact'))
+    hook.add_argument('--harness', default=None,
+                      choices=('claude-code', 'codex', 'dsh', 'deepseek'))
     hook.set_defaults(func=cmd_hook)
 
     mcp = sub.add_parser('mcp', help='serve MCP over stdio')

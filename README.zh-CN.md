@@ -8,9 +8,17 @@
 
 ## 原理
 
-[![中文智能体记忆工作流图](docs/assets/principle.zh.png)](https://arxiv.org/html/2612.13756v1)
+### 论文原理图
 
-*中文智能体记忆工作流图（据 [SeaMem 论文](https://arxiv.org/html/2612.13756v1) Figure 3）；原图见论文链接。*
+[![中文智能体记忆工作流图](docs/assets/paper-principle.zh.png)](https://arxiv.org/html/2612.13756v1)
+
+*中文智能体记忆工作流图（据 [SeaMem 论文](https://arxiv.org/html/2612.13756v1) Figure 3）：左为历史与记忆构建，中为记忆访问，右为基于原始记录的回答。*
+
+### 重绘框图
+
+[![SeaMem 原理](docs/assets/principle.zh.svg)](https://arxiv.org/html/2612.13756v1)
+
+*据 [SeaMem 论文](https://arxiv.org/html/2612.13756v1) Figure 3 重绘。*
 
 **怎么看这张图。**
 - **构建（左）**：在任何问题出现前，固定规则划 Owner 边界；模型只为每个 Owner 写不超过 200 词的描述；原文保留在子节点，描述不替代原文。
