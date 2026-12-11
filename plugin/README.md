@@ -14,7 +14,7 @@ Adapted from Figure 3 of the [SeaMem paper](https://arxiv.org/html/2612.13756v1)
 (arXiv:2612.13756). The repository README has a concrete recall and the
 [native-vs-plugin measurement](../README.md#measured-effect).
 
-**v1.1 surface.** MCP tools are the default integration. One install command per
+**v2.0 surface.** MCP tools are the default integration. One install command per
 harness enables SeaMem for the current project. Fast recall makes zero model
 calls and stays local. Opt-in deep recall runs the engine's real construction and
 Planner over a configured OpenAI-compatible endpoint, or returns an explicit
@@ -23,13 +23,15 @@ fake Chat Completions backend only; no live endpoint has been validated in this
 repository.
 
 **Platforms.** macOS, Linux and native Windows (PowerShell). Native Windows
-install and uninstall are supported: use `plugin/get.ps1` or
-`plugin/install.ps1` to install, and `plugin\bin\seamem-run.cmd uninstall
-<harness>` to remove the integration and its per-user Scheduled Task. Hooks call
-`seamem-run.cmd`; no administrator rights and no WSL are required. WSL remains
-a supported alternative. CI runs a Windows-safe unit subset and `compileall`
-on `windows-latest`; a manual native-Windows smoke test (including hook/MCP
-loading from the POSIX-named templates) is still pending. See [docs/windows.md](../docs/windows.md).
+install/uninstall and the per-user Scheduled Task watcher are supported: use
+`plugin/get.ps1` or `plugin/install.ps1` to install, and
+`plugin\bin\seamem-run.cmd uninstall <harness>` to remove the integration and
+its task. The generated Codex MCP block uses `seamem-run.cmd`. The static
+Claude Code/Codex plugin hook and MCP templates are still POSIX-named; they
+need Git Bash or a manual override, so hook/MCP loading is a beta/manual-smoke
+item. No administrator rights or WSL are required; WSL remains an alternative.
+Windows CI covers a unit/compile subset plus a lightweight launcher/smoke gate,
+not a full end-to-end harness run. See [docs/windows.md](../docs/windows.md).
 
 **New here?** Start with [docs/START-HERE.md](../docs/START-HERE.md) for the
 project's origin, measured results, what changes after install, and how to use

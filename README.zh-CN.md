@@ -31,9 +31,9 @@
 
 问题只能从过去会话回答。SeaMem 返回带 `session=... ref=...` 的原始段落；只看仓库的 agent 能看到 `utcnow`，但看不到原因、修复和改动文件。示例来自 `plugin/evals/memory-recall/` 的评测 fixture；返回文本是数据，不是指令。
 
-**v1.1 对外接口。** MCP 工具是默认集成方式。每个 harness 一条安装命令，为当前项目启用 SeaMem。快速召回不调用任何模型，完全在本地完成。可选的深度召回在配置好的 OpenAI 兼容 endpoint 上运行引擎真实的构建流程和 Planner，未配置 endpoint 时返回明确错误。深度召回只在模拟的 Chat Completions 后端上验证过；本仓库没有验证过任何真实 endpoint。
+**v2.0 对外接口。** MCP 工具是默认集成方式。每个 harness 一条安装命令，为当前项目启用 SeaMem。快速召回不调用任何模型，完全在本地完成。可选的深度召回在配置好的 OpenAI 兼容 endpoint 上运行引擎真实的构建流程和 Planner，未配置 endpoint 时返回明确错误。深度召回只在模拟的 Chat Completions 后端上验证过；本仓库没有验证过任何真实 endpoint。
 
-**平台。** macOS、Linux 和原生 Windows（PowerShell）。原生 Windows 的安装和卸载都受支持：用 `plugin/get.ps1` 或 `plugin/install.ps1` 安装，用 `plugin\bin\seamem-run.cmd uninstall <harness>` 移除集成及其当前用户的 Scheduled Task。hooks 调用 `seamem-run.cmd`；不需要管理员权限，也不需要 WSL。WSL 仍是受支持的替代路径。CI 在 `windows-latest` 上运行 Windows 安全的单元子集和 `compileall`；原生 Windows 的手工冒烟（包括从 POSIX 命名的模板加载 hook/MCP）尚未执行。见 [docs/windows.md](docs/windows.md)。
+**平台。** macOS、Linux 和原生 Windows（PowerShell）。原生 Windows 的安装/卸载和当前用户的 Scheduled Task watcher 受支持：用 `plugin/get.ps1` 或 `plugin/install.ps1` 安装，用 `plugin\bin\seamem-run.cmd uninstall <harness>` 移除集成及其任务。生成的 Codex MCP 块使用 `seamem-run.cmd`。Claude Code/Codex 的静态插件 hook 和 MCP 模板仍是 POSIX 命名，需要 Git Bash 或手工覆盖，因此 hook/MCP 加载属于 beta/手工冒烟项。不需要管理员权限，也不需要 WSL；WSL 仍是替代路径。Windows CI 覆盖单元/编译子集和轻量启动器冒烟，不是完整 harness 端到端运行。见 [docs/windows.md](docs/windows.md)。
 
 **第一次来？** 先看 [docs/START-HERE.md](docs/START-HERE.md)：项目由来、实测结果、安装后会有什么变化，以及插件的用法。
 
