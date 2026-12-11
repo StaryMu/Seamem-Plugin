@@ -177,7 +177,11 @@ jobs:
           $output = python -m unittest -v @modules 2>&1
           $code = $LASTEXITCODE
           $output | Tee-Object -FilePath test-output.txt
-          if ($code -ne 0) { exit $code }
+          if ($code -ne 0) {
+            $matches = $output | Select-String -Pattern '^(FAIL|ERROR):'
+            foreach ($match in $matches) { Write-Host "::error title=Windows test failure::$match" }
+            exit $code
+          }
       - name: Windows test failure summary
         if: failure()
         shell: pwsh
