@@ -21,7 +21,7 @@ if str(SRC) not in sys.path:
 
 from seamem_plugin import config, hooks  # noqa: E402
 
-ENV_NAMES = ('HOME', 'SEAMEM_HOME', 'SEAMEM_PROJECT', 'SEAMEM_HARNESS',
+ENV_NAMES = ('HOME', 'USERPROFILE', 'SEAMEM_HOME', 'SEAMEM_PROJECT', 'SEAMEM_HARNESS',
              'SEAMEM_HOOK_PROFILE', 'SEAMEM_DISABLED_HOOKS')
 TRANSCRIPT = [
     {'type': 'user', 'uuid': 'u1', 'sessionId': 'sess-1', 'timestamp': 't0',
@@ -46,6 +46,7 @@ class InertTestCase(unittest.TestCase):
         self._old = {name: os.environ.get(name) for name in ENV_NAMES}
         self.addCleanup(self._restore_env)
         os.environ['HOME'] = str(self.home / 'user')
+        os.environ['USERPROFILE'] = str(self.home / 'user')
         os.environ['SEAMEM_HOME'] = str(self.home / 'state')
         for name in ENV_NAMES[2:]:
             os.environ.pop(name, None)

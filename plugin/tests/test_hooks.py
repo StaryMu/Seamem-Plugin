@@ -48,10 +48,11 @@ class HookTestCase(unittest.TestCase):
         self.addCleanup(self._project.cleanup)
         self.home = Path(self._home.name)
         self.project = Path(self._project.name)
-        names = ('HOME', 'SEAMEM_HOME', 'SEAMEM_PROJECT', 'SEAMEM_HOOK_PROFILE',
-                 'SEAMEM_DISABLED_HOOKS')
+        names = ('HOME', 'USERPROFILE', 'SEAMEM_HOME', 'SEAMEM_PROJECT',
+                 'SEAMEM_HOOK_PROFILE', 'SEAMEM_DISABLED_HOOKS')
         self._old = {name: os.environ.get(name) for name in names}
         os.environ['HOME'] = str(self.home / 'user')
+        os.environ['USERPROFILE'] = str(self.home / 'user')
         os.environ['SEAMEM_HOME'] = str(self.home / 'state')
         for name in ('SEAMEM_PROJECT', 'SEAMEM_HOOK_PROFILE', 'SEAMEM_DISABLED_HOOKS'):
             os.environ.pop(name, None)
@@ -205,7 +206,7 @@ class StopAndCompactTests(HookTestCase):
         args, kwargs = popen.call_args
         command = args[0]
         self.assertEqual(command[0], sys.executable)
-        self.assertTrue(command[1].endswith('bin/seamem-plugin'))
+        self.assertEqual(Path(command[1]), hooks.PLUGIN_ROOT / 'bin' / 'seamem-plugin')
         self.assertEqual(command[2:5], ['build', '--session', 'sess-hook'])
         self.assertEqual(kwargs['cwd'], str(hooks.PLUGIN_ROOT))
         self.assertEqual(kwargs['stdout'], subprocess.DEVNULL)

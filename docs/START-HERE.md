@@ -122,12 +122,32 @@ The plugin is not a summarizer. It returns original text with `session=... ref=.
 ### Requirements
 
 - Python 3.12+ on `PATH`, plus `git` for the remote one-liner. `uv` is optional: when present the installer uses `uv python install 3.12` and `uv venv`; otherwise it creates `plugin/.venv` with `python3 -m venv` and installs through that venv's pip. Either way every dependency lives inside `plugin/.venv`; no global Python packages are used. `SEAMEM_INSTALL_UV=1` tries uv first.
-- macOS or Linux. Windows is not supported yet: the launchers are POSIX shell and the watch service is launchd/systemd only.
+- macOS, Linux or native Windows (PowerShell). On Windows use `plugin/get.ps1`
+  or `plugin/install.ps1`; the launchers are `plugin\bin\seamem-run.cmd` and the
+  watch service is a per-user Scheduled Task. No administrator rights and no
+  WSL are required; WSL remains an alternative. CI runs a Windows-safe unit
+  subset and `compileall` on `windows-latest`; a manual Windows smoke test
+  (including hook/MCP loading from the POSIX-named templates) is pending. See
+  [windows.md](windows.md).
 - The first run downloads the engine dependencies and the `o200k` tokenizer. The fast path is local after that. Deep recall and the proxy are opt-in and need an OpenAI-compatible endpoint.
 
 ### One command per harness
 
-Run the command from the project SeaMem should remember. The published repository is `StaryMu/Seamem-Plugin`; forks should replace it in the manifests and `plugin/get.sh`.
+Run the command from the project SeaMem should remember. The published repository is `StaryMu/Seamem-Plugin`; forks should replace it in the manifests and `plugin/get.sh` / `plugin/get.ps1`.
+
+**Windows (PowerShell, native).** Python 3.12+ is required; `uv` is optional.
+
+```powershell
+# without a checkout: fetch into %USERPROFILE%\.seamem\src, then install
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/StaryMu/Seamem-Plugin/main/plugin/get.ps1))) claude-code
+
+# from a checkout
+powershell -NoProfile -ExecutionPolicy Bypass -File .\plugin\install.ps1 claude-code
+powershell -NoProfile -ExecutionPolicy Bypass -File .\plugin\install.ps1 codex --watch --apply
+powershell -NoProfile -ExecutionPolicy Bypass -File .\plugin\install.ps1 dsh --watch --apply --project <dsh-workspace>
+```
+
+**macOS / Linux.**
 
 ```bash
 # without a checkout: fetch into ~/.seamem/src, then install
@@ -146,13 +166,13 @@ plugin/bin/seamem-plugin install dsh --watch --apply --project <dsh-workspace>
 | Harness | What the command writes |
 |---|---|
 | `claude-code` | a recorded, reversible `~/.claude/skills/seamem` symlink; project enabled |
-| `codex` | a managed `[mcp_servers.seamem]` block in `~/.codex/config.toml` after a backup; the `seamem@seamem` Codex plugin; project enabled. Add `--watch --apply` for a launchd/systemd ingest service |
+| `codex` | a managed `[mcp_servers.seamem]` block in `~/.codex/config.toml` after a backup; the `seamem@seamem` Codex plugin; project enabled. Add `--watch --apply` for a launchd/systemd (or per-user Scheduled Task on Windows) ingest service |
 | `deepseek` | a managed `base_url` entry (or TOML block) in the config named by `--config`, after a backup; project enabled |
-| `dsh` | managed MCP and Cordis plugin entries in `~/.dsh/profiles/desktop/cordis.patch.yml` after a backup; `@seamem/dsh-plugin` installed; project enabled. Add `--watch --apply` for a launchd/systemd ingest service |
+| `dsh` | managed MCP and Cordis plugin entries in `~/.dsh/profiles/desktop/cordis.patch.yml` after a backup; `@seamem/dsh-plugin` installed; project enabled. Add `--watch --apply` for a launchd/systemd (or per-user Scheduled Task on Windows) ingest service |
 
-Restart the harness afterwards. Codex 0.131+ has plugin hooks: `install codex` also installs the `seamem@seamem` plugin, whose `SessionStart`, `UserPromptSubmit` and `Stop` hooks provide pointer injection and stop-time ingest. Codex does not trust plugin hooks automatically; run `/hooks` once and trust SeaMem. The watcher remains the no-trust, older-Codex path: `install codex --watch --apply` writes and loads a `com.seamem.watch.<project>.plist` LaunchAgent on macOS, or a `seamem-watch-<project>.service` systemd user unit on Linux. It runs `seamem-plugin watch --harness codex`, which polls `~/.codex/sessions`, ingests new records and builds shards automatically. `install codex --watch` writes only a sandbox copy; plain `install codex` installs no service. `uninstall codex` removes the plugin, marketplace entry, managed MCP block and service. Windows is unsupported.
+Restart the harness afterwards: Claude Code uses `/reload-plugins` (or a restart); Codex asks for `/hooks` trust and a restart; DSH restarts the desktop app. Codex 0.131+ has plugin hooks: `install codex` also installs the `seamem@seamem` plugin, whose `SessionStart`, `UserPromptSubmit` and `Stop` hooks provide pointer injection and stop-time ingest. Codex does not trust plugin hooks automatically; run `/hooks` once and trust SeaMem. The watcher remains the no-trust, older-Codex path: `install codex --watch --apply` writes and loads a `com.seamem.watch.<project>.plist` LaunchAgent on macOS, a `seamem-watch-<project>.service` systemd user unit on Linux, or a per-user Scheduled Task on Windows. It runs `seamem-plugin watch --harness codex`, which polls `~/.codex/sessions`, ingests new records and builds shards automatically. `install codex --watch` writes only a sandbox copy; plain `install codex` installs no service. `uninstall codex` removes the plugin, marketplace entry, managed MCP block and service; on Windows `plugin\bin\seamem-run.cmd uninstall codex` also deletes the Scheduled Task and keeps the config backups.
 
-`install dsh --watch --apply --project <dsh-workspace>` installs `@seamem/dsh-plugin` into the desktop profile and writes managed MCP and Cordis plugin entries. The plugin listens on `agent/pre-step`, runs `seamem-run recall` and appends the `<seamem-memory>` block through `createUserMessage`; the watcher (same service shape as Codex, harness-specific hash) polls `<DSH_HOME>/sessions/**/session.v4.jsonl.zstd` for capture. `--max-builds` caps concurrent builds (default 2). MCP is a separate protocol from DSH's model provider, so no proxy rewrite is needed. Restart DSH after install.
+`install dsh --watch --apply --project <dsh-workspace>` installs `@seamem/dsh-plugin` into the desktop profile and writes managed MCP and Cordis plugin entries. The plugin listens on `agent/pre-step`, runs `seamem-run recall` and appends the `<seamem-memory>` block through `createUserMessage`; the watcher (same service shape as Codex, harness-specific hash; a per-user Scheduled Task on Windows) polls `<DSH_HOME>/sessions/**/session.v4.jsonl.zstd` for capture. `--max-builds` caps concurrent builds (default 2). MCP is a separate protocol from DSH's model provider, so no proxy rewrite is needed. Restart DSH after install.
 
 ### Tools and lifecycle
 
@@ -163,7 +183,7 @@ Restart the harness afterwards. Codex 0.131+ has plugin hooks: `install codex` a
 | `seamem_remember` | Store a durable note after credential redaction in the project's evidence store. |
 | `seamem_stats` | Session, record, note, shard and size counts. |
 
-`seamem-plugin doctor [--harness dsh]` checks the install and reports the DSH patch path. `seamem-plugin uninstall <harness>` is the one-command undo and also stops and removes that harness's watch service. `seamem-plugin install <harness> --dry-run` prints the exact plan and writes nothing.
+`seamem-plugin doctor [--harness dsh]` checks the install and reports the DSH patch path. `seamem-plugin uninstall <harness>` is the one-command undo and also stops and removes that harness's watch service (including its Windows Scheduled Task) while keeping backups. On Windows run `plugin\bin\seamem-run.cmd uninstall <harness>`. `seamem-plugin install <harness> --dry-run` prints the exact plan and writes nothing.
 
 Deep recall is configured only through `SEAMEM_DEEP_BASE_URL`, `SEAMEM_DEEP_API_KEY` and `SEAMEM_DEEP_MODEL`, with optional budget flags (`--budget-calls`, `--budget-usd`). It has been tested with a fake backend only. Without an endpoint it returns an explicit error, never a fabricated answer.
 

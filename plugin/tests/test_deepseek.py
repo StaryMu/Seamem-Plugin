@@ -177,8 +177,10 @@ class InstallPlanTests(unittest.TestCase):
         self.home = self.base / 'home'
         self.home.mkdir()
         self.state_home = self.base / 'state'
-        self._old = {name: os.environ.get(name) for name in ('HOME', 'SEAMEM_HOME')}
+        self._old = {name: os.environ.get(name)
+                     for name in ('HOME', 'USERPROFILE', 'SEAMEM_HOME')}
         os.environ['HOME'] = str(self.home)
+        os.environ['USERPROFILE'] = str(self.home)
         os.environ['SEAMEM_HOME'] = str(self.state_home)
         self.addCleanup(self._restore)
 
@@ -200,7 +202,8 @@ class InstallPlanTests(unittest.TestCase):
         self.assertFalse(plan['writes_performed'])
         self.assertTrue(plan['dry_run'])
         self.assertEqual(json.loads(json.dumps(plan)), plan)
-        self.assertTrue(plan['sandbox']['path'].endswith('/sandbox/deepseek/deepseek.json'))
+        self.assertEqual(Path(plan['sandbox']['path']),
+                         self.state_home / 'sandbox' / 'deepseek' / 'deepseek.json')
         self.assertFalse(config_path.exists())
         self.assertFalse((self.base / 'nested').exists())
         self.assertFalse(self.state_home.exists())
