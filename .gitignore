@@ -1,0 +1,16 @@
+# Prepared benchmark inputs (rebuilt by prepare_mab.py) and run outputs
+/data/cases/
+/data/memories/
+/work/
+/token-cache/
+# Local environment and secrets
+/.venv/
+.env
+.env.*
+configs/local*.json
+# Python caches
+__pycache__/
+*.py[cod]
+
+# OS metadata
+.DS_Store

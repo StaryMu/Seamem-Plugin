@@ -1,0 +1,43 @@
+"""Frozen functions executed by name; see load_functions in seamem.py."""
+
+def metrics():
+    """Same official scorer plus disclosed DetQA/MCC answer-format adapters."""
+    original = engine.metrics_original()
+    overlay = load('long_context_scoring_source', BM/'scoring/rescore.py')
+    native, long, summary, label, formula = overlay.sources()
+    def offline(case, prediction):
+        result = original['offline_score'](case, prediction)
+        if case['setting'] == 'detective_qa':
+            result['upstream_raw_exact_match'] = result['exact_match']
+            text = prediction.strip()
+            if text.startswith('```'):
+                text = re.sub(r'^```(?:json)?\s*|\s*```$', '', text, flags=re.I)
+            extracted = None
+            try:
+                value = json.loads(text)
+                if isinstance(value, dict) and isinstance(value.get('answer'), str):
+                    extracted = value['answer']
+            except ValueError:
+                pass
+            if extracted is not None:
+                scores, parsed = native.post_process({'output':extracted}, case['metric_data']['reference_answers'],
+                                                     {'sub_dataset':case['setting']})
+                result.update(scores, native_postprocessing=parsed)
+            result.update(answer_format_extracted=extracted is not None, extracted_answer=extracted)
+        return result
+    def parse(kind, content):
+        if kind == 'longmem':
+            scope = {'eval_response':content.strip()}; exec(label, scope)
+            return {'correct':bool(scope['label'])}
+        value = summary['parse_json'](content.strip())
+        if value is None: raise ValueError('Official Judge JSON parsing failed')
+        return value
+    def finalize(case, scores, judged):
+        if case['primary_metric'] == 'helmet_f1':
+            scope = dict(f=judged['fluency'], r=judged['recall'], p=judged['precision'], d=case['metric_data'])
+            exec(formula, scope); score = float(scope['f1'])
+            assert 0 <= score <= 1
+            scores.update(helmet_f1=score, primary_score=score)
+            return scores
+        return original['finalize'](case, scores, judged)
+    return dict(original, offline_score=offline, parse_judge=parse, finalize=finalize)

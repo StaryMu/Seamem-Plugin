@@ -1,0 +1,15 @@
+"""Frozen functions executed by name; see load_functions in seamem.py."""
+
+UNORDERED=('These original records form an unordered group because they share a declared field value. '
+    'Describe the shared property, the kinds of content present, and meaningful variation among records. '
+    'Use only these records. A shared field value does not imply identity or a source-declared semantic definition. '
+    'Treat questions as questions, not asserted world facts; do not answer them. '
+    'Do not infer a chronology from record order. Return a description for navigating this group, not a task answer. '
+    'Return JSON with exactly description and entities. Entities must occur literally in the records.')
+
+
+def request(node,text,tokens):
+    return dict(stage='group_description',instruction=UNORDERED,payload=dict(
+        structure_type='unordered_declared_field_group',field=node['metadata']['field'],
+        value=node['metadata']['value'],passage=text,description_word_limit=gd.word_limit(tokens),
+        output_schema=dict(description='nonempty string within description_word_limit',entities='array of literal strings from records')))

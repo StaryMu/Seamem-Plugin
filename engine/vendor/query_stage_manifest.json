@@ -1,0 +1,24 @@
+{
+  "reference": {
+    "files": {
+      "__init__.py": "be4cd43744e4a33f54ca4472d7ff3e961dd6ca5e0b0ec4d22636446067cf16d9",
+      "claim_graph.py": "ea201d29626bff5e1b6071977063ed13098a01f7026be9729b6e7e93af1738ec",
+      "contracts.py": "30dbb3a937c96c239f49e74c0bb9b4c059b7efc8733dc9ab2fde9000cdb83c04",
+      "evidence_scheduler.py": "ee4573e224b5a08c857a45cbc9c71158bd08803baca20dae9dbc837edd5f20ff",
+      "family.py": "cca335385b476c26e07c26c90adb29ebb3257a3304c9007763e1e5a0718057e8",
+      "fc_kernel_adapter.py": "a7ef63da3f287e40c561d5e3dd1778675883e22db150755987e9f15703d93098",
+      "obligations.py": "ff99c584d973f7209a52f3a80ef4a8d298fb67da8e9a593b1b47f3db320dc619",
+      "owner.py": "339ff41c14cefb9240ec7d265424c8c95e6592a41397579ced5fcf9d4acc56f3",
+      "proofs.py": "ee8b81990bba684ea6ba1c8baa763fc436f08529b99dd5b2cf05a9b1f65ddb59",
+      "relation_proof.py": "b0d124c63bc0ad6a373234cf19c5ea67386f793d64b78aaf95df84e031cc1c0d",
+      "runtime.py": "3a7b7dcd2de15e7926929cf4a6cd79bc7bef75cd9430eb65c03062896ea2c663",
+      "semantic.py": "a72781b6ad178e850c6e5e1c0614a3860093d0ecc96e442d0032c9411ecbcbd4",
+      "source_structure.py": "ad7d1072d5fd1a8cebcbface99cee644c95f2634b2b5852a203c7ec8f88cabb2",
+      "state_resolution.py": "d4b12b921ba3babf3061090db28c073178689348c432542de90cade8b1ccfeae",
+      "synthesis.py": "81d5786ccebddb54ffec51aca3d25f25c14fcb29a4c5d0867543c05f17156a2b",
+      "temporal.py": "8ce96dd8424fc98fc0d673aeffd0901e595a0a97d871aef5d44dc807e948ea8b",
+      "tooling.py": "6675943ae94dca3c2e6bff3e12265d3ed7568d0b86fd2d77f0284eef2c27d425"
+    },
+    "manifest_sha256": "45e43967b216c68e9d8e3975724f33e7f1e5f72874f981f38b3f85a251949d74"
+  }
+}

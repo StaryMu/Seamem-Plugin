@@ -1,0 +1,12 @@
+"""Frozen functions executed by name; see load_functions in seamem.py."""
+
+def wire(semantic, cap):
+    # The historical full-query backend uses one JSON envelope for every stage.
+    effective = dict(semantic, stage='plan') if semantic['stage'] == 'answer' else semantic
+    request = ORIGINAL_WIRE(effective, 65536)
+    payload = json.loads(request['messages'][1]['content'])
+    payload['stage'] = semantic['stage']
+    request['messages'][1]['content'] = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                                                  separators=(',', ':'), allow_nan=False)
+    request.update(reasoning_effort='medium', max_completion_tokens=cap)
+    return compact_request(request, tiktoken.get_encoding('o200k_base'))
