@@ -121,7 +121,7 @@ The plugin is not a summarizer. It returns original text with `session=... ref=.
 
 ### Requirements
 
-- Python 3.12 and `uv` on `PATH`, plus `git` for the remote one-liner. The installer runs `uv python install 3.12` and `uv venv`, then installs every dependency into `plugin/.venv`; no global Python packages are used. Without `uv`, install stops with `uv is required: install it with: curl -LsSf https://astral.sh/uv/install.sh | sh` (`SEAMEM_INSTALL_UV=1` runs it automatically).
+- Python 3.12+ on `PATH`, plus `git` for the remote one-liner. `uv` is optional: when present the installer uses `uv python install 3.12` and `uv venv`; otherwise it creates `plugin/.venv` with `python3 -m venv` and installs through that venv's pip. Either way every dependency lives inside `plugin/.venv`; no global Python packages are used. `SEAMEM_INSTALL_UV=1` tries uv first.
 - macOS or Linux. Windows is not supported yet: the launchers are POSIX shell and the watch service is launchd/systemd only.
 - The first run downloads the engine dependencies and the `o200k` tokenizer. The fast path is local after that. Deep recall and the proxy are opt-in and need an OpenAI-compatible endpoint.
 

@@ -47,20 +47,15 @@ class PackageSmokeTests(unittest.TestCase):
         for command in ('install', 'enable', 'disable', 'doctor', 'uninstall', 'proxy', 'mcp'):
             self.assertIn(command, result.stdout)
 
-    @unittest.skipIf(shutil.which('uv', path='/usr/bin:/bin'),
-                     'uv is already on the minimal PATH')
-    @unittest.skipIf((PLUGIN / '.venv' / 'bin' / 'python').exists(),
-                     'a real plugin venv is present; the uv guard is skipped')
-    def test_shell_installers_stop_with_the_official_uv_line(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            environment = {'HOME': temporary, 'PATH': '/usr/bin:/bin'}
-            line = 'uv is required: install it with: curl -LsSf https://astral.sh/uv/install.sh | sh'
-            for script in ('install.sh', 'get.sh'):
-                with self.subTest(script=script):
-                    result = subprocess.run([str(PLUGIN / script), 'codex'], capture_output=True,
-                                            text=True, timeout=30, env=environment)
-                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                    self.assertIn(line, result.stderr)
+    def test_shell_installers_are_uv_optional_and_accept_dsh(self) -> None:
+        for script in ('install.sh', 'get.sh'):
+            with self.subTest(script=script):
+                text = (PLUGIN / script).read_text(encoding='utf-8')
+                self.assertNotIn('uv is required', text)
+                self.assertIn('claude-code|codex|deepseek|dsh', text)
+                syntax = subprocess.run(['sh', '-n', str(PLUGIN / script)],
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(syntax.returncode, 0, syntax.stderr)
 
     @unittest.skipIf((PLUGIN / '.venv' / 'bin' / 'python').exists(),
                      'a real plugin venv is present; fallback is not exercised')

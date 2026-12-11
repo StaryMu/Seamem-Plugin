@@ -38,9 +38,9 @@ plugin/bin/seamem-plugin install dsh --watch --apply --project <dsh-workspace>
 
 本 README 其余部分中，`seamem-plugin` 是 checkout 内 `plugin/bin/seamem-plugin`（或 `plugin/bin/seamem-run`）的简称。安装器不会往 `PATH` 中添加全局命令。
 
-每条命令自成一体：首次运行准备插件 venv（引擎依赖和 o200k 分词器；`uv` 必须在 PATH 上），写入实际生效的集成（已有的共享配置文件会先备份），为当前项目启用 SeaMem，并打印变更、重启与撤销提示。没有单独的 bootstrap、enable 或 apply 步骤。
+每条命令自成一体：首次运行准备插件 venv（引擎依赖和 o200k 分词器；Python 3.12+，`uv` 可选），写入实际生效的集成（已有的共享配置文件会先备份），为当前项目启用 SeaMem，并打印变更、重启与撤销提示。没有单独的 bootstrap、enable 或 apply 步骤。
 
-运行时是隔离的：`uv` 把 Python 3.12 和全部依赖装进 `plugin/.venv`。hooks、MCP 和分片构建都用这个解释器，绝不使用用户全局 site-packages。没有 `uv` 时，`install.sh`/`get.sh` 只停在一行提示：`uv is required: install it with: curl -LsSf https://astral.sh/uv/install.sh | sh`（设置 `SEAMEM_INSTALL_UV=1` 可自动执行这条命令）。`.venv` 缺失时，`bin/seamem-run` 只对纯标准库命令（hooks、ingest、recall、MCP）回退到 `python3` 并在 stderr 警告；`build` 和 `deep` 在 `seamem-plugin bootstrap` 完成前拒绝运行。
+运行时是隔离的：有 `uv` 时它把 Python 3.12 和全部依赖装进 `plugin/.venv`；没有 uv 时改用 Python 3.12+ 和 venv 自带的 pip。hooks、MCP 和分片构建都用这个解释器，绝不使用用户全局 site-packages。`.venv` 缺失时，`bin/seamem-run` 只对纯标准库命令（hooks、ingest、recall、MCP）回退到 `python3` 并在 stderr 警告；`build` 和 `deep` 在 `seamem-plugin bootstrap` 完成前拒绝运行。
 
 | Harness | 命令写入的内容 |
 |---|---|

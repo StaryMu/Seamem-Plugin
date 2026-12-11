@@ -37,7 +37,7 @@ plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
 
 本 README 其余部分中，`seamem-plugin` 是 checkout 内 `plugin/bin/seamem-plugin`（或 `plugin/bin/seamem-run`）的简称。安装器不会往 `PATH` 中添加全局命令。
 
-每条命令自成一体：首次运行准备插件 venv（引擎依赖和 o200k 分词器；`uv` 必须在 PATH 上），写入实际生效的集成（已有的共享配置文件会先备份），为当前项目启用 SeaMem，并打印变更、重启与撤销提示。没有单独的 bootstrap、enable 或 apply 步骤。
+每条命令自成一体：首次运行准备插件 venv（引擎依赖和 o200k 分词器；Python 3.12+，`uv` 可选），写入实际生效的集成（已有的共享配置文件会先备份），为当前项目启用 SeaMem，并打印变更、重启与撤销提示。没有单独的 bootstrap、enable 或 apply 步骤。
 
 | Harness | 命令写入的内容 |
 |---|---|

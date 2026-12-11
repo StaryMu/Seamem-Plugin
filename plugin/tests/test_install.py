@@ -357,10 +357,40 @@ class BootstrapTests(unittest.TestCase):
             result = bootstrap.bootstrap(self.plugin, python='uv-not-installed')
         self.assertEqual(set(result), {'python', 'ok', 'detail'})
         self.assertFalse(result['ok'])
-        self.assertIn('uv-not-installed', result['detail'])
+        self.assertIn('Python 3.12+', result['detail'])
         self.assertIn('curl -LsSf https://astral.sh/uv/install.sh | sh', result['detail'])
         self.assertNotIn('\n', result['detail'])
         self.assertFalse((self.plugin / '.venv').exists())
+
+    def test_python_venv_fallback_without_uv(self) -> None:
+        calls: list[list[str]] = []
+        interpreter = bootstrap.venv_python(self.plugin)
+        python312 = self.plugin / 'python3.12'
+        python312.write_text('#!/bin/sh\n', encoding='utf-8')
+        python312.chmod(0o755)
+
+        def fake_run(command, *, cwd, timeout=1800.0):
+            calls.append([str(part) for part in command])
+            if 'venv' in command:
+                interpreter.parent.mkdir(parents=True, exist_ok=True)
+                interpreter.write_text('#!/bin/sh\n', encoding='utf-8')
+                interpreter.chmod(0o755)
+            return 0, '', ''
+
+        def fake_which(name):
+            return str(python312) if name in ('python3.13', 'python3.12', 'python3') else None
+
+        with mock.patch.object(bootstrap.shutil, 'which', side_effect=fake_which), \
+                mock.patch.object(bootstrap, '_python_version', return_value=(3, 12)), \
+                mock.patch.object(bootstrap, '_run', side_effect=fake_run), \
+                mock.patch.object(bootstrap, 'seed_tokenizer', return_value=(True, 'seeded')):
+            result = bootstrap.bootstrap(self.plugin, python='auto')
+        self.assertTrue(result['ok'], result['detail'])
+        self.assertEqual(calls[0][1:3], ['-m', 'venv'])
+        self.assertEqual(calls[0][-1], str(self.plugin / '.venv'))
+        self.assertEqual(calls[1][1:4], ['-m', 'pip', 'install'])
+        self.assertIn(str(self.plugin / 'requirements.txt'), calls[1])
+        self.assertFalse(any('uv' == Path(part).name for part in calls[0]))
 
     def test_bootstrap_command_plan(self) -> None:
         calls: list[list[str]] = []

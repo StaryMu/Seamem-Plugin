@@ -67,7 +67,7 @@ def _ensure_environment(root: Path, plan: InstallPlan, dry_run: bool, name: str)
     if dry_run:
         plan.action(root / '.venv', 'environment', 'bootstrap', applied=True)
         return True
-    result = bootstrap.bootstrap(root, python='uv')
+    result = bootstrap.bootstrap(root, python='auto')
     if not result.get('ok'):
         raise RuntimeError(' '.join(str(result.get('detail', '')).split()) or f'environment setup failed for {name}')
     return True

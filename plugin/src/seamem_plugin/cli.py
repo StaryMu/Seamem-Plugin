@@ -362,7 +362,7 @@ def build_parser() -> argparse.ArgumentParser:
     proxy.set_defaults(func=cmd_proxy)
 
     bootstrap = sub.add_parser('bootstrap', help='create the plugin virtualenv')
-    bootstrap.add_argument('--python', default='uv')
+    bootstrap.add_argument('--python', default='auto')
     bootstrap.set_defaults(func=cmd_bootstrap)
 
     forget = sub.add_parser('forget', parents=[common], help='delete one session and its records')

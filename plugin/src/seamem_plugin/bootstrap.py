@@ -3,8 +3,9 @@
 This is the one setup step allowed to touch the network. Hooks and the MCP
 server never call it; they only check whether ``plugin_root/.venv`` exists.
 
-``uv`` creates the venv with Python 3.12 and installs every engine dependency
-inside the checkout, so nothing is imported from the user's global Python.
+``uv`` is used when available, but Python 3.12+ with ``python -m venv`` is a
+full fallback: either way every engine dependency lives inside the checkout,
+so nothing is imported from the user's global Python.
 """
 from __future__ import annotations
 
@@ -21,6 +22,8 @@ REQUIRED_MODULES = ('tiktoken', 'numpy', 'sklearn')
 VERIFY_CODE = 'import tiktoken, numpy, sklearn'
 TOKENIZER_CODE = "import tiktoken; tiktoken.get_encoding('o200k_base')"
 PYTHON_VERSION = '3.12'
+MIN_PYTHON = (3, 12)
+PYTHON_CANDIDATES = ('python3.13', 'python3.12', 'python3', 'python')
 UV_INSTALL_COMMAND = 'curl -LsSf https://astral.sh/uv/install.sh | sh'
 _DEFAULT_TIMEOUT = 1800.0
 
@@ -101,6 +104,46 @@ def seed_tokenizer(plugin_root: str | Path, interpreter: str | Path,
     return True, f'tokenizer cached at {cache}'
 
 
+def _python_version(executable: str) -> tuple[int, int] | None:
+    """Return ``(major, minor)`` for an interpreter, or ``None``."""
+    code, out, _ = _run([executable, '-c',
+                         'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")'],
+                        cwd=Path.cwd(), timeout=30)
+    if code != 0:
+        return None
+    try:
+        major, minor = out.strip().split('.', 1)
+        return int(major), int(minor)
+    except (TypeError, ValueError):
+        return None
+
+
+def find_python() -> str | None:
+    """Locate a Python 3.12+ interpreter without requiring uv.
+
+    ``SEAMEM_PYTHON`` wins when set; otherwise the usual versioned names are
+    tried before the generic ``python3``/``python``. A too-old interpreter is
+    skipped instead of being used for the plugin venv.
+    """
+    override = (os.environ.get('SEAMEM_PYTHON') or '').strip()
+    candidates = (override,) if override else PYTHON_CANDIDATES
+    for candidate in candidates:
+        found = shutil.which(candidate) if not os.path.sep in candidate else candidate
+        if not found or not Path(found).is_file():
+            continue
+        version = _python_version(found)
+        if version is not None and version >= MIN_PYTHON:
+            return found
+    return None
+
+
+def python_missing_detail() -> str:
+    """One actionable line when neither uv nor Python 3.12+ is available."""
+    return ('Python 3.12+ is required but no suitable interpreter was found on PATH '
+            f'(checked {", ".join(PYTHON_CANDIDATES)}); install Python 3.12+ '
+            f'or install uv with: {UV_INSTALL_COMMAND}')
+
+
 def _ensure_python(runner: str, root: Path, steps: list[str]) -> None:
     """Ask uv for its managed Python 3.12; best effort before venv creation."""
     code, _, err = _run([runner, 'python', 'install', PYTHON_VERSION], cwd=root)
@@ -112,16 +155,18 @@ def _ensure_python(runner: str, root: Path, steps: list[str]) -> None:
     steps.append(f'uv python install {PYTHON_VERSION} skipped; venv reuses a local 3.12 when present')
 
 
-def bootstrap(plugin_root: str | Path, *, python: str = 'uv') -> dict:
-    """Create ``plugin_root/.venv`` (Python 3.12) and install requirements.txt.
+def bootstrap(plugin_root: str | Path, *, python: str = 'auto') -> dict:
+    """Create ``plugin_root/.venv`` and install requirements.txt.
 
-    The venv is plugin-owned: engine imports, ``uv pip install`` and the
-    tokenizer probe all use the interpreter inside that directory, never the
-    global Python environment.
+    ``uv`` is preferred when present but is not required: with ``python='auto'``
+    (the default) the function falls back to ``python3 -m venv`` and the venv's
+    own pip. An existing venv is reused either way, so runtime installs do not
+    need uv. The venv is plugin-owned: engine imports and the tokenizer probe
+    use only its interpreter, never the global Python environment.
 
     Args:
         plugin_root: Plugin checkout containing ``requirements.txt``.
-        python: Runner used to create the venv and install packages (default ``uv``).
+        python: ``'auto'``, ``'uv'``, or an explicit Python interpreter/name.
 
     Returns:
         ``{"python": <interpreter path>, "ok": bool, "detail": str}``. The
@@ -138,28 +183,59 @@ def bootstrap(plugin_root: str | Path, *, python: str = 'uv') -> dict:
     if not requirements.is_file():
         result['detail'] = f'missing {requirements}'
         return result
-    runner = shutil.which(python)
-    if runner is None:
-        result['detail'] = uv_missing_detail(python)
-        logger.error('%s', result['detail'])
-        return result
+
+    uv = shutil.which('uv') if python in ('auto', 'uv') else None
+    use_uv = uv is not None
+    explicit = None
+    if python not in ('auto', 'uv'):
+        explicit = shutil.which(python) or (python if Path(python).is_file() else None)
+        if explicit is None:
+            result['detail'] = python_missing_detail()
+            logger.error('%s', result['detail'])
+            return result
     steps: list[str] = []
+
     if interpreter.is_file():
         steps.append('existing venv reused')
     else:
-        _ensure_python(runner, root, steps)
-        code, _, err = _run([runner, 'venv', '--python', PYTHON_VERSION, str(venv_dir(root))], cwd=root)
-        if code != 0:
-            result['detail'] = f'uv venv failed (exit {code}): {_tail(err)}'
-            return result
+        if use_uv:
+            _ensure_python(uv, root, steps)
+            code, _, err = _run([uv, 'venv', '--python', PYTHON_VERSION, str(venv_dir(root))],
+                                cwd=root)
+            if code != 0:
+                result['detail'] = f'uv venv failed (exit {code}): {_tail(err)}'
+                return result
+            steps.append(f'venv created with uv/Python {PYTHON_VERSION}')
+        else:
+            runner = explicit or find_python()
+            if not runner:
+                result['detail'] = python_missing_detail()
+                logger.error('%s', result['detail'])
+                return result
+            version = _python_version(runner)
+            if version is not None and version < MIN_PYTHON:
+                result['detail'] = (f'Python {version[0]}.{version[1]} at {runner} is too old; '
+                                    'SeaMem needs Python 3.12+')
+                return result
+            code, _, err = _run([runner, '-m', 'venv', str(venv_dir(root))], cwd=root)
+            if code != 0:
+                result['detail'] = f'python -m venv failed (exit {code}): {_tail(err)}'
+                return result
+            steps.append(f'venv created with {runner}')
         if not interpreter.is_file():
-            result['detail'] = f'uv venv reported success but {interpreter} is missing'
+            result['detail'] = f'venv creation reported success but {interpreter} is missing'
             return result
-        steps.append(f'venv created with Python {PYTHON_VERSION}')
-    code, _, err = _run([runner, 'pip', 'install', '--python', str(interpreter),
-                         '-r', str(requirements)], cwd=root)
+
+    if use_uv:
+        code, _, err = _run([uv, 'pip', 'install', '--python', str(interpreter),
+                             '-r', str(requirements)], cwd=root)
+        install_label = 'uv pip install'
+    else:
+        code, _, err = _run([str(interpreter), '-m', 'pip', 'install',
+                             '-r', str(requirements)], cwd=root)
+        install_label = 'pip install'
     if code != 0:
-        result['detail'] = f'uv pip install failed (exit {code}): {_tail(err)}'
+        result['detail'] = f'{install_label} failed (exit {code}): {_tail(err)}'
         return result
     steps.append('requirements installed')
     ok, detail = verify_interpreter(interpreter)

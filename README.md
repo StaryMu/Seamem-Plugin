@@ -52,7 +52,8 @@ Elsewhere in this README, `seamem-plugin` is shorthand for the checkout's
 add a global command to `PATH`.
 
 Each command is self-contained: on first run it provisions the plugin venv
-(engine dependencies and the o200k tokenizer; `uv` must be on PATH), writes the
+(engine dependencies and the o200k tokenizer; Python 3.12+ is required, `uv` is
+optional), writes the
 live integration (existing shared config files are backed up first), enables
 SeaMem for the current project, and prints changed/restart/undo hints. There is
 no separate bootstrap, enable or apply step.

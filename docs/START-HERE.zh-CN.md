@@ -121,7 +121,7 @@
 
 ### 要求
 
-- Python 3.12 和 `PATH` 上的 `uv`，以及用于远程一行命令的 `git`。安装器会执行 `uv python install 3.12` 和 `uv venv`，把所有依赖装进 `plugin/.venv`，不使用全局 Python 包。没有 `uv` 时安装会停在：`uv is required: install it with: curl -LsSf https://astral.sh/uv/install.sh | sh`（设置 `SEAMEM_INSTALL_UV=1` 可自动执行）。
+- `PATH` 上的 Python 3.12+，以及用于远程一行命令的 `git`。`uv` 是可选的：有 uv 时安装器执行 `uv python install 3.12` 和 `uv venv`；没有 uv 时用 `python3 -m venv` 创建 `plugin/.venv`，再用 venv 自带的 pip 安装。两种方式都把依赖装进 `plugin/.venv`，不使用全局 Python 包。设置 `SEAMEM_INSTALL_UV=1` 会优先尝试 uv。
 - macOS 或 Linux。暂不支持 Windows：启动器是 POSIX shell，监听服务只支持 launchd/systemd。
 - 首次运行会下载引擎依赖和 `o200k` 分词器。之后快速路径完全本地。深度召回和代理是 opt-in，需要一个 OpenAI 兼容 endpoint。
 

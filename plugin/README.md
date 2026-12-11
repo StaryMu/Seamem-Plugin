@@ -53,19 +53,19 @@ Elsewhere in this README, `seamem-plugin` is shorthand for the checkout's
 add a global command to `PATH`.
 
 Each command is self-contained: on first run it provisions the plugin venv
-(engine dependencies and the o200k tokenizer; `uv` must be on PATH), writes the
+(engine dependencies and the o200k tokenizer; Python 3.12+ is required, `uv` is
+optional), writes the
 live integration (existing shared config files are backed up first), enables
 SeaMem for the current project, and prints changed/restart/undo hints. There is
 no separate bootstrap, enable or apply step.
 
 The runtime is isolated: `uv` installs Python 3.12 and every dependency into
-`plugin/.venv`. Hooks, MCP and shard builds run with that interpreter, never the
-user's global site-packages. Without `uv`, `install.sh`/`get.sh` stop with one
-line: `uv is required: install it with: curl -LsSf https://astral.sh/uv/install.sh | sh`
-(set `SEAMEM_INSTALL_UV=1` to run that command automatically). If the venv is
-missing, `bin/seamem-run` falls back to `python3` only for standard-library
-commands (hooks, ingest, recall, MCP) and warns on stderr; `build` and `deep`
-refuse to run until `seamem-plugin bootstrap` completes.
+`plugin/.venv` when it is available; without uv, the installer uses Python 3.12+
+and the venv's own pip. Hooks, MCP and shard builds run with that interpreter,
+never the user's global site-packages. If the venv is missing, `bin/seamem-run`
+falls back to `python3` only for standard-library commands (hooks, ingest,
+recall, MCP) and warns on stderr; `build` and `deep` refuse to run until
+`seamem-plugin bootstrap` completes.
 
 | Harness | What the command writes |
 |---|---|
