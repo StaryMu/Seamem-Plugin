@@ -24,8 +24,8 @@ SRC = ROOT / 'src'
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from seamem_plugin import (bootstrap, cli, config, dsh_install,  # noqa: E402
-                           install as installer, lifecycle, service)
+from seamem_plugin import (cli, config, dsh_install, install as installer,  # noqa: E402
+                           lifecycle, platform_commands, service)
 
 
 def _completed(code: int = 0, stdout: str = '', stderr: str = '') -> subprocess.CompletedProcess:
@@ -113,14 +113,24 @@ class WatchCommandTests(WindowsServiceCase):
         self.assertTrue(command[0].endswith('seamem-run.cmd'))
         self.assertIn('windows', service.SUPPORTED)
 
+    def test_windows_launcher_comes_from_platform_commands(self) -> None:
+        resolved = self.plugin.resolve()
+        with mock.patch.object(platform_commands, 'is_windows', return_value=True):
+            launcher = platform_commands.launcher_path(resolved)
+            self.assertEqual(launcher.name, 'seamem-run.cmd')
+            self.assertEqual(str(launcher), self.launcher)
+        self.assertEqual(service.watch_command(self.plugin, self.project)[0], self.launcher)
+
     def test_posix_command_arrays_are_unchanged(self) -> None:
-        expected = [os.path.realpath(bootstrap.venv_python(self.plugin)),
-                    str(self.plugin.resolve() / 'bin' / 'seamem-plugin'),
+        resolved = self.plugin.resolve()
+        expected = [str(platform_commands.venv_python(resolved)),
+                    str(platform_commands.plugin_path(resolved)),
                     'watch', '--harness', 'codex', '--interval', '5',
                     '--project', self.project_real]
         for system in ('darwin', 'linux'):
             with self.subTest(system=system), mock.patch.dict(
-                    os.environ, {'SEAMEM_SERVICE_PLATFORM': system}):
+                    os.environ, {'SEAMEM_SERVICE_PLATFORM': system}), \
+                    mock.patch.object(platform_commands, 'is_windows', return_value=False):
                 self.assertEqual(service.watch_command(self.plugin, self.project), expected)
 
     def test_task_name_is_stable_and_project_specific(self) -> None:
@@ -136,6 +146,22 @@ class WatchCommandTests(WindowsServiceCase):
 
     def test_service_path_returns_the_task_name(self) -> None:
         self.assertEqual(service.service_path(self.cfg), Path(self.name))
+
+
+class PlatformCommandIntegrationTests(WindowsServiceCase):
+    def test_dsh_config_uses_the_platform_launcher(self) -> None:
+        with mock.patch.object(platform_commands, 'is_windows', return_value=True):
+            windows_payload = dsh_install.dsh_payload(self.plugin, self.project_real)
+            windows_block = dsh_install.dsh_block(self.plugin, self.project_real)
+            windows_plugin = dsh_install.dsh_plugin_block(self.plugin, self.project_real)
+        windows_launcher = str(self.plugin / 'bin' / 'seamem-run.cmd')
+        self.assertEqual(windows_payload['config']['command'], windows_launcher)
+        self.assertIn(windows_launcher, windows_block)
+        self.assertIn(windows_launcher, windows_plugin)
+        with mock.patch.object(platform_commands, 'is_windows', return_value=False):
+            posix_payload = dsh_install.dsh_payload(self.plugin, self.project_real)
+        self.assertEqual(posix_payload['config']['command'],
+                         str(self.plugin / 'bin' / 'seamem-run'))
 
 
 class WindowsInstallTests(WindowsServiceCase):

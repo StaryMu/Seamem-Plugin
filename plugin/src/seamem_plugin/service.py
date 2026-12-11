@@ -23,7 +23,7 @@ import subprocess
 import time
 from typing import Any, Sequence
 
-from . import bootstrap, lifecycle
+from . import lifecycle, platform_commands
 from .config import Config, ensure_private_dir, project_id, state_dir_for
 
 logger = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 LABEL_PREFIX = 'com.seamem.watch'
 UNIT_PREFIX = 'seamem-watch'
 TASK_PREFIX = 'seamem-watch'
-WINDOWS_LAUNCHER = 'seamem-run.cmd'
+WINDOWS_LAUNCHER = platform_commands.WINDOWS_LAUNCHER
 DEFAULT_INTERVAL = 5
 ROLE = 'watch-service'
 SUPPORTED = ('darwin', 'linux', 'windows')
@@ -85,6 +85,19 @@ def service_path(config: Config, harness: str = 'codex', *, system: str | None =
     return Path.home() / '.config' / 'systemd' / 'user' / _unit(config, harness)
 
 
+def _launcher_path(root: Path, system: str) -> Path:
+    """Canonical launcher for ``system``; simulated Windows forces the .cmd name.
+
+    ``platform_commands`` keys off ``os.name``; tests pin ``_system`` instead,
+    so a POSIX host must still resolve the batch launcher when asked for
+    Windows.
+    """
+    path = platform_commands.launcher_path(root)
+    if system == 'windows' and path.name != platform_commands.WINDOWS_LAUNCHER:
+        return path.with_name(platform_commands.WINDOWS_LAUNCHER)
+    return path
+
+
 def watch_command(plugin_root: str | Path, project_root: str | Path,
                   harness: str = 'codex', interval: float = DEFAULT_INTERVAL, *,
                   system: str | None = None) -> list[str]:
@@ -98,10 +111,12 @@ def watch_command(plugin_root: str | Path, project_root: str | Path,
     count = float(interval)
     step = str(int(count)) if count.is_integer() else str(count)
     project = str(Path(project_root).expanduser().resolve())
-    if (system or _system()) == 'windows':
-        return [str(root / 'bin' / WINDOWS_LAUNCHER), 'watch', '--harness', harness,
+    platform = system or _system()
+    if platform == 'windows':
+        return [str(_launcher_path(root, platform)), 'watch', '--harness', harness,
                 '--interval', step, '--project', project]
-    return [str(bootstrap.venv_python(root)), str(root / 'bin' / 'seamem-plugin'),
+    return [str(platform_commands.venv_python(root)),
+            str(platform_commands.plugin_path(root)),
             'watch', '--harness', harness, '--interval', step, '--project', project]
 
 
@@ -296,10 +311,12 @@ def _install_windows(config: Config, root: Path, harness: str, *, live: bool,
         return {**common, 'applied': False, 'live': False, 'path': target,
                 'commands': [], 'loaded': False,
                 'detail': f'sandbox service written to {target}; rerun with --apply to create the task'}
-    if not bootstrap.venv_python(root).is_file():
+    if not platform_commands.venv_python(root).is_file():
         return {**common, 'applied': False, 'live': True, 'path': None,
                 'commands': loads, 'loaded': False,
-                'detail': f'plugin venv missing: run {root / "bin" / "seamem-plugin"} bootstrap first'}
+                'detail': f'plugin venv missing: run '
+                           f'{platform_commands.quote(platform_commands.plugin_path(root))} '
+                           f'bootstrap first'}
     _run(loads[0])  # stop a running copy so a reinstall upgrades cleanly
     created, create_detail = _run(loads[1])
     if not created:
@@ -342,9 +359,11 @@ def install_service(config: Config | str | Path, plugin_root: str | Path, *,
         return _install_windows(cfg, root, harness, live=bool(apply), dry_run=bool(dry_run),
                                 dest=dest, base=base)
     live = bool(apply)
-    if live and not dry_run and not bootstrap.venv_python(root).is_file():
+    if live and not dry_run and not platform_commands.venv_python(root).is_file():
         return {**base, 'applied': False, 'live': True, 'path': None,
-                'detail': f'plugin venv missing: run {root / "bin" / "seamem-plugin"} bootstrap first'}
+                'detail': f'plugin venv missing: run '
+                           f'{platform_commands.quote(platform_commands.plugin_path(root))} '
+                           f'bootstrap first'}
     kind = 'launchd' if system == 'darwin' else 'systemd'
     target = (service_path(cfg, harness, system=system) if live
               else _sandbox_path(cfg, harness, dest, system))
