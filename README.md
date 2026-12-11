@@ -68,6 +68,32 @@ no separate bootstrap, enable or apply step.
 Restart the harness afterwards. `seamem-plugin doctor` checks the result and
 `seamem-plugin uninstall <harness>` is the one-command undo.
 
+## After install: ask the user
+
+The installer enables the project it runs in. Immediately after it finishes,
+the agent should ask the user, in the user's language:
+
+> SeaMem is installed. It keeps original session evidence locally, recalls past
+> decisions with provenance, and its fast path makes zero model calls. Keep it
+> enabled for this project? (Yes / No)
+
+If the answer is No, run `seamem-plugin disable --project <cwd>`. If Yes,
+nothing else is needed. Ask again when switching to a different project.
+
+## New-project default
+
+A fresh install writes `~/.seamem/settings.json` with
+`auto_enable_new_projects: true`. The first hook or MCP touch of a new project
+then creates its config with `enabled: true` at the `minimal` profile, so new
+projects start enabled without another install. Existing projects are not
+changed by the switch. Toggle it with:
+
+```bash
+seamem-plugin auto-enable status
+seamem-plugin auto-enable off   # new projects stay inert
+seamem-plugin auto-enable on    # new projects opt in on first use
+```
+
 ## MCP tools (default surface)
 
 The `seamem` server exposes four tools once the plugin is loaded:
@@ -80,15 +106,18 @@ The `seamem` server exposes four tools once the plugin is loaded:
 | `seamem_stats` | Session, record, note, shard and size counts. |
 
 Tools read `~/.seamem` (override `SEAMEM_HOME`). `seamem_search`,
-`seamem_recall_deep` and `seamem_stats` read the project config without creating
-it; in a project that was never installed or enabled they return a "project not
-initialized" error. `seamem_remember` creates the project store on first use.
+`seamem_recall_deep` and `seamem_stats` use the project config. With the global
+auto-enable switch on (fresh installs), the first touch of a new project
+creates an enabled config; with it off, an uninstalled project returns a
+"project not initialized" error. `seamem_remember` creates the project store on
+first use.
 
 ## Hooks and profiles
 
-The installer enables the project it runs in. Other projects stay inert - every
-hook event is a silent no-op and no state directory is created there - until you
-install or enable SeaMem for them.
+The installer enables the project it runs in. A fresh install turns on the
+global auto-enable switch, so other projects opt in on their first hook/MCP
+touch; `seamem-plugin auto-enable off` keeps them inert until you install or
+enable SeaMem there.
 
 Profiles (`SEAMEM_HOOK_PROFILE` overrides the stored `hook_profile`):
 

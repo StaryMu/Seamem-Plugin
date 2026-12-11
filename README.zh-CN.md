@@ -48,6 +48,24 @@ plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
 
 之后重启 harness。`seamem-plugin doctor` 检查结果，`seamem-plugin uninstall <harness>` 是一条命令撤销。
 
+## 安装后先问用户
+
+安装器会启用它运行所在的项目。安装完成后，AI 应立即用用户的语言询问：
+
+> SeaMem 已安装。它会在本地保留原始会话证据，按出处召回过去决策，快速路径 0 次模型调用。是否在当前项目保留开启？（开启 / 关闭）
+
+如果用户选择关闭，执行 `seamem-plugin disable --project <cwd>`；选择开启则不需要额外操作。切换到其他项目时再问一次。
+
+## 新项目默认开关
+
+全新安装会写入 `~/.seamem/settings.json`，其中 `auto_enable_new_projects: true`。新项目第一次被 hook 或 MCP 触及时，会自动创建 `enabled: true`、`minimal` profile 的配置，所以新项目不需要再次安装就默认开启。这个开关不会改动已有项目。切换命令：
+
+```bash
+seamem-plugin auto-enable status
+seamem-plugin auto-enable off   # 新项目保持 inert
+seamem-plugin auto-enable on    # 新项目首次使用时自动开启
+```
+
 ## MCP 工具（默认接口面）
 
 插件加载后，`seamem` 服务器提供四个工具：
@@ -59,11 +77,11 @@ plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
 | `seamem_remember` | 在凭据脱敏后，把一条持久笔记存入项目的证据库。 |
 | `seamem_stats` | 会话、记录、笔记、分片和大小计数。 |
 
-工具读取 `~/.seamem`（可用 `SEAMEM_HOME` 覆盖）。`seamem_search`、`seamem_recall_deep` 和 `seamem_stats` 只读取项目配置，不会创建它；在从未安装或启用 SeaMem 的项目中，它们返回 "project not initialized" 错误。`seamem_remember` 在首次使用时创建项目库。
+工具读取 `~/.seamem`（可用 `SEAMEM_HOME` 覆盖）。`seamem_search`、`seamem_recall_deep` 和 `seamem_stats` 使用项目配置；全局 auto-enable 开关开启时（全新安装默认如此），新项目第一次被触碰就会创建已启用配置；关闭时，未安装项目返回 "project not initialized" 错误。`seamem_remember` 在首次使用时创建项目库。
 
 ## Hooks 与 profile
 
-安装器只启用它运行时所在的项目。其他项目保持静默——每个 hook 事件都是静默 no-op，也不会在那里创建状态目录——直到你为它们安装或启用 SeaMem。
+安装器会启用它运行时所在的项目。全新安装会打开全局 auto-enable 开关，因此其他项目第一次被 hook/MCP 触及时自动开启；执行 `seamem-plugin auto-enable off` 可以让新项目保持静默，直到你显式安装或启用。
 
 Profile（`SEAMEM_HOOK_PROFILE` 覆盖已存储的 `hook_profile`）：
 

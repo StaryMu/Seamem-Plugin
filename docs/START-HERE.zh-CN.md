@@ -51,7 +51,7 @@
 
 ### 工程检查
 
-本次 checkout 中的插件测试套件于 2026-12-11 运行了 297 个测试，跳过 5 个，结果为 `OK`。跳过是显式的 opt-in 或环境条件跳过，不是静默通过。
+本次 checkout 中的插件测试套件于 2026-12-12 运行了 316 个测试，跳过 4 个，结果为 `OK`。跳过是显式的 opt-in 或环境条件跳过，不是静默通过。
 
 - `plugin/tests/test_package_smoke.py` 启动真实的启动器 `plugin/bin/seamem-run mcp`，检查 MCP 握手、四个工具名和 JSON manifest。
 - `plugin/tests/test_integration.py` 驱动会话摄入、分片构建和结构化召回，然后断言返回了原句、且没有返回思考文本。渲染测试断言 `session=... ref=...` 头。
@@ -95,7 +95,7 @@
 
 ## 3. 安装插件后有什么变化
 
-安装会以 `minimal` profile 启用当前项目。其他项目保持静默：hooks 返回 `{}`，并且在为它们安装或启用 SeaMem 之前不创建状态目录。
+安装会以 `minimal` profile 启用当前项目，并打开全局 auto-enable 开关；新项目第一次被 hook/MCP 触及时自动开启。执行 `seamem-plugin auto-enable off` 可以让新项目保持静默，直到显式安装或启用。
 
 | Profile | SessionStart 卡片 | 逐 prompt | Stop 摄入 | PreCompact 锚点 |
 |---|---|---|---|---|

@@ -15,7 +15,8 @@ import subprocess
 from typing import Any
 
 from . import bootstrap, lifecycle, service
-from .config import ensure_private_dir, first_table_index, insert_toplevel_block, json_indent, strip_block
+from .config import (ensure_global_defaults, ensure_private_dir, first_table_index,
+                     insert_toplevel_block, json_indent, strip_block)
 from .dsh_install import dsh_config_path, install_dsh  # noqa: F401  (re-exported)
 from .lifecycle import (InstallPlan, absolute, normalize, plugin_version,
                        replace_block)
@@ -429,6 +430,7 @@ def install(harness: str, *, dest: str | None = None, apply: bool = False,
         pointer = state_home() / 'plugin-root'
         ensure_private_dir(pointer.parent)
         pointer.write_text(str(root) + '\n', encoding='utf-8')
+        ensure_global_defaults()
     if name == 'claude-code':
         changed = _claude_live(root, plan) if live else _claude_sandbox(root, target, plan)
     elif name == 'codex':

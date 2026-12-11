@@ -21,8 +21,8 @@ if str(SRC) not in sys.path:
 
 from seamem_plugin import config, hooks  # noqa: E402
 
-ENV_NAMES = ('HOME', 'SEAMEM_HOME', 'SEAMEM_PROJECT', 'SEAMEM_HOOK_PROFILE',
-             'SEAMEM_DISABLED_HOOKS')
+ENV_NAMES = ('HOME', 'SEAMEM_HOME', 'SEAMEM_PROJECT', 'SEAMEM_HARNESS',
+             'SEAMEM_HOOK_PROFILE', 'SEAMEM_DISABLED_HOOKS')
 TRANSCRIPT = [
     {'type': 'user', 'uuid': 'u1', 'sessionId': 'sess-1', 'timestamp': 't0',
      'cwd': '/work', 'message': {'role': 'user', 'content': 'the first durable line'}},
@@ -122,6 +122,43 @@ class InertDefaultTests(InertTestCase):
         self.assertEqual(hooks.handle('stop', self.event('stop')), {})
         self.assertFalse((directory / 'logs').exists())
         self.assertFalse((directory / 'index.sqlite').exists())
+
+
+class AutoEnableTests(InertTestCase):
+    def test_switch_on_enables_a_new_project_on_first_hook_touch(self) -> None:
+        config.set_auto_enable(True)
+        self.assertIsNone(config.find(self.project))
+        hooks.handle('user-prompt-submit', {
+            'cwd': str(self.project), 'prompt': 'a long enough new project prompt'})
+        cfg = config.find(self.project)
+        self.assertIsNotNone(cfg)
+        assert cfg is not None
+        self.assertTrue(cfg.enabled)
+        self.assertEqual(cfg.hook_profile, 'minimal')
+
+    def test_switch_off_keeps_a_new_project_inert(self) -> None:
+        config.set_auto_enable(False)
+        self.assertEqual(hooks.handle('user-prompt-submit', {
+            'cwd': str(self.project), 'prompt': 'a long enough new project prompt'}), {})
+        self.assertIsNone(config.find(self.project))
+        self.assertFalse(config.state_dir_for(self.project).exists())
+
+    def test_harness_environment_is_preserved_when_auto_enabling(self) -> None:
+        config.set_auto_enable(True)
+        os.environ['SEAMEM_HARNESS'] = 'codex'
+        hooks.handle('user-prompt-submit', {
+            'cwd': str(self.project), 'prompt': 'a long enough new project prompt'})
+        cfg = config.find(self.project)
+        self.assertIsNotNone(cfg)
+        assert cfg is not None
+        self.assertEqual(cfg.harness, 'codex')
+
+    def test_ensure_global_defaults_only_writes_a_missing_file(self) -> None:
+        config.ensure_global_defaults()
+        self.assertTrue(config.auto_enable_new_projects())
+        config.set_auto_enable(False)
+        config.ensure_global_defaults()
+        self.assertFalse(config.auto_enable_new_projects())
 
 
 class MinimalPointerTests(InertTestCase):

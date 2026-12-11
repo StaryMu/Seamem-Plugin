@@ -20,6 +20,7 @@ from typing import Any, Mapping
 
 APP_DIR_NAME = '.seamem'
 STATE_MARKER = '.seamem-state'
+SETTINGS_FILE = 'settings.json'
 _HARNESS_DIRS = ('.claude', '.codex', '.deepseek', '.codewhale')
 HOOK_EVENTS = ('session-start', 'user-prompt-submit', 'stop', 'pre-compact')
 HOOK_PROFILES = ('off', 'minimal', 'standard', 'full')
@@ -157,6 +158,63 @@ def ensure_private_dir(path: str | Path) -> Path:
         except OSError:
             pass
     return target
+
+
+def settings_path() -> Path:
+    """Global settings file (``$SEAMEM_HOME/settings.json``)."""
+    return _home() / SETTINGS_FILE
+
+
+def read_settings() -> dict[str, Any]:
+    """Read global settings; a missing or invalid file is an empty mapping."""
+    try:
+        raw = json.loads(settings_path().read_text(encoding='utf-8'))
+    except (OSError, ValueError, TypeError):
+        return {}
+    return raw if isinstance(raw, Mapping) else {}
+
+
+def auto_enable_new_projects() -> bool:
+    """Whether a first hook/MCP touch opts a new project in automatically."""
+    return read_settings().get('auto_enable_new_projects') is True
+
+
+def set_auto_enable(enabled: bool) -> dict[str, Any]:
+    """Persist the global auto-enable switch and return the new settings."""
+    directory = settings_path().parent
+    ensure_private_dir(directory)
+    values = read_settings()
+    values['auto_enable_new_projects'] = bool(enabled)
+    write_atomic(settings_path(), json.dumps(values, indent=2, ensure_ascii=False) + '\n')
+    return values
+
+
+def ensure_global_defaults() -> None:
+    """Create the settings file on a fresh install with auto-enable on.
+
+    An existing file is never rewritten, so an explicit ``off`` survives
+    reinstalling or upgrading.
+    """
+    if not settings_path().exists():
+        set_auto_enable(True)
+
+
+def find_or_enable(root: str | Path | None = None,
+                   harness: str | None = None) -> Config | None:
+    """Return a project config, creating an enabled one when the switch is on.
+
+    Hooks and MCP read paths use this instead of :func:`find`: with the global
+    switch off (or absent, as on older installs) they stay inert and create
+    nothing. With it on, the project is opted in at the default ``minimal``
+    profile, exactly like a fresh ``install``.
+    """
+    existing = find(root)
+    if existing is not None:
+        return existing
+    if not auto_enable_new_projects():
+        return None
+    loaded = load(root, harness or os.environ.get('SEAMEM_HARNESS') or 'claude-code')
+    return loaded if loaded.enabled else update(loaded, enabled=True)
 
 
 def find(root: str | Path | None = None) -> Config | None:

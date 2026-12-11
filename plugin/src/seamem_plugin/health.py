@@ -70,6 +70,10 @@ def doctor(plugin_root: Path, project: str | None = None,
     else:
         checks['project'] = lifecycle.check(True, False, f'not initialised: {config_file}', project=str(current),
                                             config=str(config_file), enabled=enabled, profile=project_profile)
+    auto_enabled = config.auto_enable_new_projects()
+    checks['auto_enable'] = lifecycle.check(
+        True, False, f'new-project default={"on" if auto_enabled else "off"}',
+        enabled=auto_enabled, settings=str(config.settings_path()))
     installed = Path.home() / '.claude' / 'plugins' / 'installed_plugins.json'
     if not installed.exists():
         checks['coinstalled'] = lifecycle.check(True, False, 'no installed_plugins.json', plugins=[], claude_mem=False)

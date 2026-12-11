@@ -63,7 +63,7 @@ def read_config() -> tuple[config_module.Config | None, str | None]:
     """Config for a read-only tool; ``config.find`` never creates state."""
     root = project_root()
     try:
-        cfg = config_module.find(root)
+        cfg = config_module.find_or_enable(root)
     except (OSError, ValueError, TypeError):
         cfg = None
     if cfg is not None:
@@ -325,7 +325,7 @@ def _seamem_remember(arguments: Mapping[str, Any]) -> tuple[str, bool]:
     if not text:
         raise ValueError('seamem_remember needs a non-empty "text" argument')
     tags = str(arguments.get('tags', '') or '')
-    cfg = config_module.load(project_root())
+    cfg = config_module.find_or_enable(project_root()) or config_module.load(project_root())
     with Store(cfg.db_path) as store:
         memory_id = store.remember(text, tags)
     payload = {'id': memory_id, 'stored': True, 'tags': tags, 'state_dir': cfg.state_dir}

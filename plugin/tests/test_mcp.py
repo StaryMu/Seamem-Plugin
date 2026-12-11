@@ -108,6 +108,22 @@ class McpServerTests(unittest.TestCase):
     def init_project(self) -> config.Config:
         return config.update(config.load(Path(self.tmp)), enabled=True)
 
+    def test_read_config_auto_enables_when_the_global_switch_is_on(self) -> None:
+        config.set_auto_enable(True)
+        self.assertIsNone(config.find(Path(self.tmp)))
+        cfg, error = mcp.read_config()
+        self.assertIsNone(error)
+        self.assertIsNotNone(cfg)
+        assert cfg is not None
+        self.assertTrue(cfg.enabled)
+
+    def test_read_config_stays_inert_when_the_global_switch_is_off(self) -> None:
+        config.set_auto_enable(False)
+        cfg, error = mcp.read_config()
+        self.assertIsNone(cfg)
+        self.assertIn('project not initialized', error or '')
+        self.assertFalse(config.state_dir_for(Path(self.tmp)).exists())
+
     def test_initialize_returns_frozen_contract(self) -> None:
         _, responses = _serve_bytes(_request(1, 'initialize', {
             'protocolVersion': '2024-11-05', 'capabilities': {},

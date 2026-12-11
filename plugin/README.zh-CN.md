@@ -51,6 +51,24 @@ plugin/bin/seamem-plugin install dsh --watch --apply --project <dsh-workspace>
 
 之后重启 harness。`seamem-plugin doctor` 检查结果，`seamem-plugin uninstall <harness>` 是一条命令撤销。
 
+## 安装后先问用户
+
+安装器会启用它运行所在的项目。安装完成后，AI 应立即用用户的语言询问：
+
+> SeaMem 已安装。它会在本地保留原始会话证据，按出处召回过去决策，快速路径 0 次模型调用。是否在当前项目保留开启？（开启 / 关闭）
+
+如果用户选择关闭，执行 `seamem-plugin disable --project <cwd>`；选择开启则不需要额外操作。切换到其他项目时再问一次。
+
+## 新项目默认开关
+
+全新安装会写入 `~/.seamem/settings.json`，其中 `auto_enable_new_projects: true`。新项目第一次被 hook 或 MCP 触及时，会自动创建 `enabled: true`、`minimal` profile 的配置，所以新项目不需要再次安装就默认开启。这个开关不会改动已有项目。切换命令：
+
+```bash
+seamem-plugin auto-enable status
+seamem-plugin auto-enable off   # 新项目保持 inert
+seamem-plugin auto-enable on    # 新项目首次使用时自动开启
+```
+
 ## MCP 工具（默认接口面）
 
 插件加载后，`seamem` 服务器提供四个工具：

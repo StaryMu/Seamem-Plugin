@@ -87,7 +87,8 @@ def _gate(event: Mapping[str, Any], name: str) -> config.Config | None:
     no store, no log and no directory.
     """
     root = _cwd(event)
-    cfg = config.find(root)
+    harness = (os.environ.get('SEAMEM_HARNESS') or DEFAULT_HARNESS).strip() or DEFAULT_HARNESS
+    cfg = config.find_or_enable(root, harness)
     if cfg is None or not cfg.enabled:
         return None
     if name not in config.events_for(cfg):

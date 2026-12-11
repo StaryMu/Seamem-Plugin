@@ -51,7 +51,7 @@ Only measured numbers are below. None is a leaderboard result, and none should b
 
 ### Engineering checks
 
-The plugin suite in this checkout ran 297 tests with 5 skipped, `OK`, on 2026-12-11. The skips are explicit opt-in or environment-condition skips, not silent passes.
+The plugin suite in this checkout ran 316 tests with 4 skipped, `OK`, on 2026-12-12. The skips are explicit opt-in or environment-condition skips, not silent passes.
 
 - `plugin/tests/test_package_smoke.py` starts the real launcher, `plugin/bin/seamem-run mcp`, and checks the MCP handshake, the four tool names and the JSON manifests.
 - `plugin/tests/test_integration.py` drives transcript ingest, shard build and structured recall, then asserts that the original sentence is returned and that thinking text is not. The render tests assert the `session=... ref=...` header.
@@ -95,7 +95,7 @@ A pelican-SVG prompt has no dependence on past sessions, so memory cannot improv
 
 ## 3. What changes after installing the plugin
 
-Install enables the current project at the `minimal` profile. Other projects stay inert: hooks return `{}` and create no state directory until SeaMem is installed or enabled there.
+Install enables the current project at the `minimal` profile and turns on the global auto-enable switch, so a new project opts in on its first hook/MCP touch. `seamem-plugin auto-enable off` keeps new projects inert until they are installed or enabled explicitly.
 
 | Profile | SessionStart card | Per-prompt | Stop ingest | PreCompact anchor |
 |---|---|---|---|---|

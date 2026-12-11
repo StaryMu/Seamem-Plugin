@@ -242,6 +242,19 @@ def cmd_forget(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_auto_enable(args: argparse.Namespace) -> int:
+    """Read or change the global "new projects start enabled" switch."""
+    from . import config
+
+    if args.state == 'on':
+        config.set_auto_enable(True)
+    elif args.state == 'off':
+        config.set_auto_enable(False)
+    print(json.dumps({'auto_enable_new_projects': config.auto_enable_new_projects(),
+                      'settings_file': str(config.settings_path())}, indent=2, ensure_ascii=False))
+    return 0
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
     report = doctor(PLUGIN_ROOT, project=getattr(args, 'project', None),
                     harness=getattr(args, 'harness', None))
@@ -336,6 +349,10 @@ def build_parser() -> argparse.ArgumentParser:
     uninstall.add_argument('--dry-run', action='store_true')
     uninstall.add_argument('--purge-state', action='store_true')
     uninstall.set_defaults(func=cmd_uninstall)
+
+    auto = sub.add_parser('auto-enable', help='global switch: enable new projects on first hook/MCP use')
+    auto.add_argument('state', nargs='?', choices=('on', 'off', 'status'), default='status')
+    auto.set_defaults(func=cmd_auto_enable)
 
     doctor_parser = sub.add_parser('doctor', help='read-only install health report')
     doctor_parser.add_argument('--json', action='store_true')

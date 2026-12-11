@@ -109,6 +109,17 @@ class OneShotTests(SandboxCase):
         self.assert_inside_temp(result['written'])
         self.assert_no_production(result)
 
+    def test_live_install_sets_the_global_auto_enable_default(self) -> None:
+        self.assertFalse(config.auto_enable_new_projects())
+        installer.install('codex', project=str(self.project))
+        self.assertTrue(config.auto_enable_new_projects())
+        self.assertTrue(config.settings_path().is_file())
+
+    def test_explicit_auto_enable_off_survives_install(self) -> None:
+        config.set_auto_enable(False)
+        installer.install('codex', project=str(self.project))
+        self.assertFalse(config.auto_enable_new_projects())
+
     def test_bare_codex_one_shot(self) -> None:
         result = installer.install('codex', project=str(self.project))
         config_path = self.home / '.codex' / 'config.toml'
@@ -124,6 +135,14 @@ class OneShotTests(SandboxCase):
         self.assertEqual(result['summary'][3],
                          'auto-ingest: seamem-plugin watch --harness codex')
         self.bootstrap.assert_called_once()
+
+    def test_auto_enable_cli_roundtrip(self) -> None:
+        for state, expected in (('on', True), ('off', False), ('status', False)):
+            code, out, _ = self.run_cli('auto-enable', state)
+            self.assertEqual(code, 0)
+            payload = json.loads(out)
+            self.assertEqual(payload['auto_enable_new_projects'], expected)
+            self.assertEqual(config.auto_enable_new_projects(), expected)
 
     def test_bare_install_defaults_to_the_cwd_project(self) -> None:
         previous = os.getcwd()
