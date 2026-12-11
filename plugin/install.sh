@@ -1,6 +1,6 @@
 #!/bin/sh
 # SeaMem one-command installer.
-# Usage: ./install.sh [claude-code|codex|deepseek]
+# Usage: ./install.sh [claude-code|codex|deepseek] [install flags]
 # The command provisions the engine venv/tokenizer, writes the live integration
 # with a backup, enables the current project, and prints restart + undo hints.
 set -eu
@@ -10,7 +10,7 @@ HARNESS=${1:-claude-code}
 
 case "$HARNESS" in
     claude-code|codex|deepseek) ;;
-    *) echo "usage: $0 [claude-code|codex|deepseek]" >&2; exit 2 ;;
+    *) echo "usage: $0 [claude-code|codex|deepseek] [install flags]" >&2; exit 2 ;;
 esac
 
-exec "$ROOT/bin/seamem-run" install "$HARNESS"
+exec "$ROOT/bin/seamem-run" install "$@"
