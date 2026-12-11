@@ -27,9 +27,9 @@ install and uninstall are supported: use `plugin/get.ps1` or
 `plugin/install.ps1` to install, and `plugin\bin\seamem-run.cmd uninstall
 <harness>` to remove the integration and its per-user Scheduled Task. Hooks call
 `seamem-run.cmd`; no administrator rights and no WSL are required. WSL remains
-a supported alternative. CI runs the unit suite and `compileall` on
-`windows-latest`; a manual native-Windows smoke test is still pending. See
-[docs/windows.md](../docs/windows.md).
+a supported alternative. CI runs a Windows-safe unit subset and `compileall`
+on `windows-latest`; a manual native-Windows smoke test (including hook/MCP
+loading from the POSIX-named templates) is still pending. See [docs/windows.md](../docs/windows.md).
 
 **New here?** Start with [docs/START-HERE.md](../docs/START-HERE.md) for the
 project's origin, measured results, what changes after install, and how to use

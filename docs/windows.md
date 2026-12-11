@@ -6,12 +6,20 @@ SeaMem v2 installs and uninstalls natively on Windows with PowerShell. The
 POSIX launchers are no longer required, and WSL is optional.
 
 **Verification status.** CI (`.github/workflows/ci.yml`, `windows` job) installs
-`plugin/requirements.txt`, runs `compileall` and the unit suite on
-`windows-latest` with Python 3.12. That is a unit/compile gate, not a runtime
-validation: a manual end-to-end Windows smoke test (real harness install, hook
-trust, Scheduled Task watcher, uninstall) has not been recorded yet. Treat the
-first native-Windows install as a beta path and keep the backup paths the
-installer prints.
+`plugin/requirements.txt`, runs `compileall`, the Windows-safe unit subset and a
+lightweight native smoke (launcher presence, PowerShell parse, venv/Task
+Scheduler layout) on `windows-latest` with Python 3.12. It is not a runtime
+validation: a manual end-to-end Windows smoke (real harness install, hook/MCP
+loading, hook trust, Scheduled Task watcher, uninstall) has not been recorded
+yet. POSIX-only suites (install, lifecycle, service, package smoke) remain on
+the Ubuntu/macOS jobs.
+
+**Beta limit: hook/MCP templates.** The static Claude Code hook and MCP
+templates still name the POSIX launcher (`.../bin/seamem-run`); native Windows
+relies on `.cmd`/shell resolution for those entries. CI deliberately does not
+assert those template paths on Windows. Treat hook/MCP loading and the first
+native-Windows install as beta/manual-smoke items, and keep the backup paths
+the installer prints.
 
 ## Requirements
 

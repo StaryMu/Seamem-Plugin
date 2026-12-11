@@ -7,10 +7,16 @@ WSL 仍可用，但不再是必需路径。
 
 **验证状态。** CI（`.github/workflows/ci.yml` 的 `windows` job）会在
 `windows-latest` 上用 Python 3.12 安装 `plugin/requirements.txt`、运行
-`compileall` 和单元测试。这只是单元/编译门禁，不是运行时验证：目前还没有记录过
-一次完整的 Windows 手工冒烟（真实 harness 安装、hook 信任、Task Scheduler
-watcher、卸载）。第一次原生 Windows 安装请按 beta 路径对待，并保留安装器打印的
-备份路径。
+`compileall`、Windows 安全的单元子集，以及一个轻量原生冒烟（启动器存在性、
+PowerShell 语法解析、venv/Task Scheduler 布局）。这不是运行时验证：完整的
+Windows 手工冒烟（真实 harness 安装、hook/MCP 加载、hook 信任、Task Scheduler
+watcher、卸载）目前还没有记录。仅 POSIX 的测试（install、lifecycle、service、
+package smoke）仍只在 Ubuntu/macOS job 运行。
+
+**Beta 限制：hook/MCP 模板。** 静态 Claude Code hook 和 MCP 模板仍然写着 POSIX
+启动器（`.../bin/seamem-run`）；原生 Windows 依赖 `.cmd`/shell 解析这些条目。CI
+刻意不在 Windows 上断言这些模板路径。hook/MCP 加载和第一次原生 Windows 安装请按
+beta/手工冒烟对待，并保留安装器打印的备份路径。
 
 ## 要求
 

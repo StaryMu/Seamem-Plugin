@@ -3,10 +3,12 @@ name: plugin-ci
 # Supported platforms: Ubuntu, macOS and native Windows.
 #
 # The `test` matrix runs the full suite with the POSIX launchers on Ubuntu and
-# macOS. The `windows` job installs the pinned dependencies, runs compileall
-# and the unit suite with Python 3.12 on windows-latest. That is a unit/compile
-# gate only: a manual native-Windows smoke test (install, hooks, Scheduled Task
-# watcher, uninstall) is still pending; see docs/windows.md.
+# macOS. The `windows` job installs the pinned dependencies, runs compileall,
+# the Windows-safe unit subset and a native launcher/layout smoke with Python
+# 3.12 on windows-latest. POSIX-only suites stay on the `test` matrix. The full
+# native-Windows install -> hook/MCP -> Scheduled Task -> uninstall cycle is a
+# manual smoke item (the static hook/MCP templates still name the POSIX
+# launcher); see docs/windows.md.
 
 on:
   push:
@@ -146,6 +148,30 @@ jobs:
         run: |
           python -m compileall -q plugin
           python -m py_compile plugin/bin/seamem-plugin
-      - name: Unit tests
+      - name: Windows-safe unit subset and native smoke
         shell: pwsh
-        run: python -m unittest discover -s plugin/tests -v
+        run: |
+          # Full discovery runs on the Ubuntu/macOS jobs. This job runs only
+          # platform-neutral modules plus the native Windows smoke/port tests.
+          # POSIX-only suites (install, lifecycle, service, dsh install,
+          # package smoke) are excluded: they depend on symlinks, chmod mode
+          # bits, sh -n, launchd getuid, or .venv/bin fixtures.
+          $env:PYTHONPATH = Join-Path $env:GITHUB_WORKSPACE 'plugin\tests'
+          $modules = @(
+            'test_redact',
+            'test_recall',
+            'test_parsers',
+            'test_dsh',
+            'test_deepseek',
+            'test_mcp',
+            'test_proxy',
+            'test_hooks',
+            'test_inert',
+            'test_watcher',
+            'test_dsh_watch',
+            'test_windows_native_smoke'
+          )
+          $modules += Get-ChildItem -Path (Join-Path $env:GITHUB_WORKSPACE 'plugin\tests') -Filter 'test_*windows*.py' | ForEach-Object { $_.BaseName }
+          $modules = @($modules | Select-Object -Unique)
+          Write-Host "Windows unit modules: $($modules -join ', ')"
+          python -m unittest -v @modules

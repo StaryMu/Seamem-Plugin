@@ -125,8 +125,9 @@ The plugin is not a summarizer. It returns original text with `session=... ref=.
 - macOS, Linux or native Windows (PowerShell). On Windows use `plugin/get.ps1`
   or `plugin/install.ps1`; the launchers are `plugin\bin\seamem-run.cmd` and the
   watch service is a per-user Scheduled Task. No administrator rights and no
-  WSL are required; WSL remains an alternative. CI runs the unit suite and
-  `compileall` on `windows-latest`; a manual Windows smoke test is pending. See
+  WSL are required; WSL remains an alternative. CI runs a Windows-safe unit
+  subset and `compileall` on `windows-latest`; a manual Windows smoke test
+  (including hook/MCP loading from the POSIX-named templates) is pending. See
   [windows.md](windows.md).
 - The first run downloads the engine dependencies and the `o200k` tokenizer. The fast path is local after that. Deep recall and the proxy are opt-in and need an OpenAI-compatible endpoint.
 
