@@ -253,5 +253,68 @@ class InstallEntryTests(unittest.TestCase):
             self.assertEqual(done.returncode, 0, f'{name}: {done.stderr}')
 
 
+class StaticTemplateTests(unittest.TestCase):
+    """Static plugin templates stay POSIX; only generated configs use .cmd."""
+
+    def test_mcp_template_stays_posix(self) -> None:
+        payload = json.loads((ROOT / '.mcp.json').read_text(encoding='utf-8'))
+        command = payload['mcpServers']['seamem']['command']
+        self.assertEqual(command, '${CLAUDE_PLUGIN_ROOT}/bin/seamem-run')
+        self.assertNotIn('.cmd', command)
+
+    def test_claude_hooks_template_stays_posix(self) -> None:
+        groups = json.loads((ROOT / 'hooks' / 'hooks.json').read_text(encoding='utf-8'))
+        commands = [hook['command']
+                    for entries in groups['hooks'].values()
+                    for entry in entries
+                    for hook in entry['hooks']]
+        self.assertTrue(commands)
+        for command in commands:
+            self.assertIn('${CLAUDE_PLUGIN_ROOT}/bin/seamem-run', command)
+            self.assertNotIn('.cmd', command)
+
+    def test_codex_hooks_template_stays_posix(self) -> None:
+        groups = json.loads((ROOT / 'hooks' / 'codex-hooks.json').read_text(encoding='utf-8'))
+        commands = [hook['command']
+                    for entries in groups['hooks'].values()
+                    for entry in entries
+                    for hook in entry['hooks']]
+        self.assertTrue(commands)
+        for command in commands:
+            self.assertIn('${PLUGIN_ROOT}/bin/seamem-run', command)
+            self.assertNotIn('.cmd', command)
+
+    def test_codex_mcp_template_wraps_the_posix_launcher_in_sh(self) -> None:
+        server = json.loads((ROOT / '.mcp.codex.json').read_text(encoding='utf-8'))[
+            'mcpServers']['seamem']
+        self.assertEqual(server['command'], 'sh')
+        self.assertEqual(server['args'][0], '-c')
+        self.assertIn('bin/seamem-run', server['args'][1])
+        self.assertNotIn('.cmd', server['args'][1])
+
+    def test_generated_codex_config_is_the_windows_surface(self) -> None:
+        with windows():
+            block = installer._codex_block(ROOT, str(ROOT / 'project'))
+        self.assertIn('seamem-run.cmd', block)
+        # The static templates are deliberately not rewritten.
+        self.assertNotIn('.cmd', (ROOT / '.mcp.json').read_text(encoding='utf-8'))
+
+    def test_windows_doc_documents_static_and_generated_surfaces(self) -> None:
+        text = (ROOT / 'docs' / 'WINDOWS.md').read_text(encoding='utf-8')
+        for needle in ('Generated configs', 'Static templates', '.mcp.json',
+                       'hooks/hooks.json', 'hooks/codex-hooks.json',
+                       '.mcp.codex.json', 'Git Bash', 'PowerShell', 'PATHEXT',
+                       'cmd /c', 'Manual smoke', 'seamem-run.cmd', 'uninstall'):
+            self.assertIn(needle, text)
+
+    def test_gitattributes_pins_line_endings(self) -> None:
+        text = (ROOT.parent / '.gitattributes').read_text(encoding='utf-8')
+        for line in ('*.cmd text eol=crlf', '*.bat text eol=crlf',
+                     '*.ps1 text eol=crlf', '*.sh text eol=lf',
+                     '/plugin/bin/seamem-run text eol=lf',
+                     '/plugin/bin/seamem-plugin text eol=lf'):
+            self.assertIn(line, text)
+
+
 if __name__ == '__main__':
     unittest.main()
