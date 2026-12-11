@@ -156,8 +156,9 @@ class PlatformCommandIntegrationTests(WindowsServiceCase):
             windows_plugin = dsh_install.dsh_plugin_block(self.plugin, self.project_real)
         windows_launcher = str(self.plugin / 'bin' / 'seamem-run.cmd')
         self.assertEqual(windows_payload['config']['command'], windows_launcher)
-        self.assertIn(windows_launcher, windows_block)
-        self.assertIn(windows_launcher, windows_plugin)
+        encoded = json.dumps(windows_launcher, ensure_ascii=False)
+        self.assertIn(encoded, windows_block)
+        self.assertIn(encoded, windows_plugin)
         with mock.patch.object(platform_commands, 'is_windows', return_value=False):
             posix_payload = dsh_install.dsh_payload(self.plugin, self.project_real)
         self.assertEqual(posix_payload['config']['command'],

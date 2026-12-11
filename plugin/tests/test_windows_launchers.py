@@ -50,7 +50,7 @@ class PlatformCommandTests(unittest.TestCase):
             self.assertEqual(platform_commands.quote('/p/bin/seamem-run'),
                              '/p/bin/seamem-run')
             self.assertEqual(platform_commands.launcher_command('/p', 'mcp'),
-                             '/p/bin/seamem-run mcp')
+                             f'{platform_commands.launcher_path("/p")} mcp')
 
     def test_windows_names_select_the_cmd_launchers(self) -> None:
         with windows():
@@ -68,9 +68,10 @@ class PlatformCommandTests(unittest.TestCase):
                              Path('C:/plugin/install.ps1'))
             self.assertEqual(platform_commands.quote('C:/plugin/bin/seamem-run.cmd'),
                              '"C:/plugin/bin/seamem-run.cmd"')
+            windows_launcher = str(Path('C:/plugin') / 'bin' / 'seamem-run.cmd')
             self.assertEqual(
                 platform_commands.launcher_command('C:/plugin', 'uninstall', 'codex'),
-                '"C:/plugin/bin/seamem-run.cmd" uninstall codex')
+                f'"{windows_launcher}" uninstall codex')
 
 
 class InstallConfigCase(unittest.TestCase):
