@@ -1,0 +1,9 @@
+# Windows entry points must keep CRLF so cmd.exe parses labels and blocks.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# POSIX installers and the extensionless launchers stay LF on every checkout.
+*.sh text eol=lf
+/plugin/bin/seamem-run text eol=lf
+/plugin/bin/seamem-plugin text eol=lf
