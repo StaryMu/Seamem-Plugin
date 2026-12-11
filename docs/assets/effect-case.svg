@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="460" viewBox="0 0 1100 460" role="img" aria-labelledby="title desc">
+  <title id="title">A concrete SeaMem recall</title>
+  <desc id="desc">A question about an eight-hour timezone bug cannot be answered from the repository alone. SeaMem returns the original session passage with the root cause, the exact API fix, and the files changed.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>
+  </defs>
+  <rect width="1100" height="460" fill="#f8fafc"/>
+  <text x="40" y="52" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="30" font-weight="800" fill="#0f172a">A concrete recall</text>
+  <text x="40" y="80" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="16" fill="#64748b">The question depends on a past session, not on the current repository.</text>
+
+  <rect x="40" y="108" width="360" height="282" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="64" y="130" width="100" height="28" rx="14" fill="#f1f5f9"/>
+  <text x="114" y="149" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#64748b">REPO-ONLY</text>
+  <text x="64" y="190" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="20" font-weight="700" fill="#0f172a">“Why is the daily report</text>
+  <text x="64" y="216" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="20" font-weight="700" fill="#0f172a">8 hours off?”</text>
+  <rect x="64" y="238" width="312" height="42" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="78" y="264" font-family="SFMono-Regular, Consolas, monospace" font-size="13" fill="#334155">src/report.py: datetime.utcnow()</text>
+  <text x="64" y="306" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="14" fill="#b91c1c">Finds the symptom.</text>
+  <text x="64" y="328" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="14" fill="#b91c1c">Not the decision, fix or files touched.</text>
+  <text x="64" y="360" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="13" font-style="italic" fill="#94a3b8">code search has no session memory</text>
+
+  <line x1="400" y1="248" x2="430" y2="248" stroke="#64748b" stroke-width="2" marker-end="url(#a)"/>
+
+  <rect x="430" y="108" width="630" height="282" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="454" y="130" width="134" height="28" rx="14" fill="#ecfeff"/>
+  <text x="521" y="149" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12" font-weight="700" fill="#0e7490">SEAMEM RECALL</text>
+  <rect x="454" y="172" width="582" height="186" rx="12" fill="#0f172a"/>
+  <text x="470" y="196" font-family="SFMono-Regular, Consolas, monospace" font-size="11" fill="#67e8f9">[1] session=2026-12-10 ref=sess-2:semantic-leaf-…</text>
+  <text x="470" y="217" font-family="SFMono-Regular, Consolas, monospace" font-size="11" fill="#e2e8f0">assistant: src/report.py used datetime.utcnow()</text>
+  <text x="470" y="235" font-family="SFMono-Regular, Consolas, monospace" font-size="11" fill="#e2e8f0">without converting to local time. Fix:</text>
+  <text x="470" y="253" font-family="SFMono-Regular, Consolas, monospace" font-size="11" fill="#fbbf24">datetime.now(timezone.utc).astimezone()</text>
+  <text x="470" y="271" font-family="SFMono-Regular, Consolas, monospace" font-size="11" fill="#e2e8f0">test: pytest tests/test_report.py -q</text>
+  <text x="470" y="296" font-family="SFMono-Regular, Consolas, monospace" font-size="11" fill="#67e8f9">[2] session=2026-12-10 ref=sess-2:semantic-leaf-…</text>
+  <text x="470" y="314" font-family="SFMono-Regular, Consolas, monospace" font-size="11" fill="#e2e8f0">only src/report.py changed; added</text>
+  <text x="470" y="332" font-family="SFMono-Regular, Consolas, monospace" font-size="11" fill="#e2e8f0">tests/test_report.py::test_local_timezone</text>
+  <text x="454" y="378" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="13" fill="#64748b">Original passage + session/ref provenance, not a summary.</text>
+
+  <rect x="40" y="410" width="1020" height="34" rx="17" fill="#e0f2fe"/>
+  <text x="550" y="433" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="14" font-weight="600" fill="#075985">0 model calls on the fast path  ·  local by default  ·  evidence, not a generated answer</text>
+</svg>

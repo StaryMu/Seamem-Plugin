@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="390" viewBox="0 0 1000 390" role="img" aria-labelledby="title desc">
+  <title id="title">Measured effect: native versus SeaMem plugin</title>
+  <desc id="desc">Synthetic eight-question fixture, three repeats, twenty-four runs per arm. Correct answers rose from 3 of 24 to 24 of 24, median turns fell from 14 to 1, and total cost fell from 3.26 to 1.11 US dollars.</desc>
+  <rect width="1000" height="390" fill="#f8fafc"/>
+  <text x="40" y="52" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="30" font-weight="800" fill="#0f172a">Measured effect</text>
+  <text x="40" y="82" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="16" fill="#64748b">Native agent vs SeaMem plugin · synthetic 8-question fixture · 3 repeats (24 runs per arm)</text>
+
+  <!-- card 1 -->
+  <rect x="40" y="112" width="288" height="190" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="64" y="146" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="15" font-weight="700" fill="#475569">CORRECT ANSWERS</text>
+  <text x="64" y="194" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="34" font-weight="800" fill="#ef4444">3 / 24</text>
+  <text x="64" y="218" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="13" fill="#94a3b8">native · 12.5%</text>
+  <text x="64" y="258" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="34" font-weight="800" fill="#0e7490">24 / 24</text>
+  <text x="64" y="282" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="13" fill="#94a3b8">with SeaMem · 100%</text>
+
+  <!-- card 2 -->
+  <rect x="356" y="112" width="288" height="190" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="380" y="146" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="15" font-weight="700" fill="#475569">MEDIAN TURNS</text>
+  <text x="380" y="194" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="34" font-weight="800" fill="#ef4444">14</text>
+  <text x="380" y="218" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="13" fill="#94a3b8">native</text>
+  <text x="380" y="258" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="34" font-weight="800" fill="#0e7490">1</text>
+  <text x="380" y="282" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="13" fill="#94a3b8">with SeaMem</text>
+
+  <!-- card 3 -->
+  <rect x="672" y="112" width="288" height="190" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="696" y="146" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="15" font-weight="700" fill="#475569">TOTAL COST (48 RUNS)</text>
+  <text x="696" y="194" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="34" font-weight="800" fill="#ef4444">$3.26</text>
+  <text x="696" y="218" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="13" fill="#94a3b8">native</text>
+  <text x="696" y="258" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="34" font-weight="800" fill="#0e7490">$1.11</text>
+  <text x="696" y="282" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="13" fill="#94a3b8">with SeaMem</text>
+
+  <text x="40" y="340" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="13" fill="#94a3b8">Synthetic fixture, not a paper benchmark. Questions depend on earlier decisions,</text>
+  <text x="40" y="360" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="13" fill="#94a3b8">errors, paths or conventions; the native arm can search the repo but has no session memory.</text>
+</svg>

@@ -35,6 +35,28 @@ from . import (build_record, collect_files, fallback_id, flatten_content,
 HARNESS = 'claude-code'
 
 
+def session_cwd(path: str | Path) -> str:
+    """Working directory from the leading transcript entries, or ``''``."""
+    target = Path(path)
+    try:
+        with target.open('rb') as stream:
+            for _ in range(50):
+                raw = stream.readline()
+                if not raw:
+                    break
+                if b'"cwd"' not in raw:
+                    continue
+                entry = load_entry(raw)
+                if not isinstance(entry, dict):
+                    continue
+                value = entry.get('cwd')
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+    except OSError:
+        pass
+    return ''
+
+
 def parse(path: str | Path, *, byte_offset: int = 0, line_offset: int = 0,
           max_lines: int = 4000) -> tuple[list[Record], int, int]:
     """Incrementally parse a Claude Code transcript.

@@ -131,6 +131,32 @@ def session_hint(path: str | Path) -> str:
     return target.stem
 
 
+def session_cwd(path: str | Path) -> str:
+    """Working directory from the leading DSH session event, or ``''``."""
+    target = Path(path)
+    zstd = _require_zstandard()
+    buffer = b''
+    try:
+        with target.open('rb') as stream:
+            reader = zstd.ZstdDecompressor().stream_reader(stream, read_across_frames=True)
+            try:
+                while b'\n' not in buffer and len(buffer) < _READ_CHUNK:
+                    chunk = reader.read(4096)
+                    if not chunk:
+                        break
+                    buffer += chunk
+            except zstd.ZstdError:
+                pass
+            finally:
+                reader.close()
+    except OSError:
+        return ''
+    entry = load_entry(buffer.split(b'\n', 1)[0])
+    if isinstance(entry, dict) and entry.get('type') == _SESSION:
+        return string_field(entry, 'cwd')
+    return ''
+
+
 def parse(path: str | Path, *, byte_offset: int = 0, line_offset: int = 0,
           max_lines: int = 4000) -> tuple[list[Record], int, int]:
     """Incrementally parse a DSH session archive.

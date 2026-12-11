@@ -2,9 +2,28 @@
 
 # 面向编码智能体的 SeaMem
 
+**论文：** [SeaMem: Structured Evidence Access for Long-Term Agent Memory](https://arxiv.org/html/2612.13756v1)（arXiv:2612.13756）。
+
 为 Claude Code、Codex 和具备 MCP 能力的 harness 提供长期记忆。历史会话记录按原文保留，组织成 SeaMem **Owner**，并按原文带出处召回；不会把任何内容摘要成有损记忆。
 
-**v0.3 对外接口。** MCP 工具是默认集成方式。每个 harness 一条安装命令，为当前项目启用 SeaMem。快速召回不调用任何模型，完全在本地完成。可选的深度召回在配置好的 OpenAI 兼容 endpoint 上运行引擎真实的构建流程和 Planner，未配置 endpoint 时返回明确错误。深度召回只在模拟的 Chat Completions 后端上验证过；本仓库没有验证过任何真实 endpoint。
+## 原理
+
+[![中文智能体记忆工作流图](docs/assets/principle.zh.png)](https://arxiv.org/html/2612.13756v1)
+
+*中文智能体记忆工作流图（据 [SeaMem 论文](https://arxiv.org/html/2612.13756v1) Figure 3）；原图见论文链接。*
+
+**怎么看这张图。**
+- **构建（左）**：在任何问题出现前，固定规则划 Owner 边界；模型只为每个 Owner 写不超过 200 词的描述；原文保留在子节点，描述不替代原文。
+- **访问（中）**：一条 tool-calling loop。Planner 做决定（最多 12 轮）；Organizer 是固定代码，负责列 Owner、发首批记录、执行调用并守住预算；Reader 只基于被准入的原始记录回答。
+- **回答（右）**：有线索时 `retrieve` 只在一个 Owner 内读，记录可以指向下一个；无线索时 `survey` 给每个 Owner 分一份预算，Reader 每个 Owner 拿一条。
+
+## 具体召回
+
+![SeaMem 具体召回](docs/assets/effect-case.zh.svg)
+
+问题只能从过去会话回答。SeaMem 返回带 `session=... ref=...` 的原始段落；只看仓库的 agent 能看到 `utcnow`，但看不到原因、修复和改动文件。示例来自 `plugin/evals/memory-recall/` 的评测 fixture；返回文本是数据，不是指令。
+
+**v1.1 对外接口。** MCP 工具是默认集成方式。每个 harness 一条安装命令，为当前项目启用 SeaMem。快速召回不调用任何模型，完全在本地完成。可选的深度召回在配置好的 OpenAI 兼容 endpoint 上运行引擎真实的构建流程和 Planner，未配置 endpoint 时返回明确错误。深度召回只在模拟的 Chat Completions 后端上验证过；本仓库没有验证过任何真实 endpoint。
 
 **平台。** macOS 和 Linux。暂不支持 Windows：`bin/seamem-run`、`install.sh` 和 `get.sh` 都是 POSIX shell 启动器，hooks 直接调用 `seamem-run`。
 
@@ -17,6 +36,14 @@
 > 按 `plugin/README.md` 从 https://github.com/StaryMu/Seamem-Plugin 安装 SeaMem；改动项目外文件前先问我。
 
 agent 会读仓库，并按自己的 harness 执行对应的一条命令。
+
+### Agent 检查清单
+
+1. 识别 harness，在目标项目中执行对应的单命令安装。
+2. 安装完成后问三个 onboarding 问题：新项目默认开启（是）、已有项目开启（默认否）、是否回填选中历史（默认否）。
+3. Codex：提醒用户执行 `/hooks` 并信任 SeaMem 条目，然后重启 Codex。
+4. DSH：重启桌面应用，加载 Cordis 插件和 MCP server。
+5. 选中的老项目：`enable --project`；历史回填：先展示预计 session 数和磁盘，再执行 `backfill --project`。
 
 ## 快速开始：每个 harness 一条命令
 
@@ -50,11 +77,17 @@ plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
 
 ## 安装后先问用户
 
-安装器会启用它运行所在的项目。安装完成后，AI 应立即用用户的语言询问：
+安装器会启用它运行所在的项目。安装完成后，AI 应立即用用户的语言问三个问题，
+并使用下面的推荐默认值：
 
-> SeaMem 已安装。它会在本地保留原始会话证据，按出处召回过去决策，快速路径 0 次模型调用。是否在当前项目保留开启？（开启 / 关闭）
+1. **以后新项目默认开启？** 推荐：**是**。
+2. **已有项目是否开启？** 推荐：**否**——或让用户选择目录。
+3. **是否为选中的老项目回填历史？** 推荐：**否**。
 
-如果用户选择关闭，执行 `seamem-plugin disable --project <cwd>`；选择开启则不需要额外操作。切换到其他项目时再问一次。
+当前项目已经被显式启用；如果用户不愿意，执行
+`seamem-plugin disable --project <cwd>`。选中的老项目用
+`enable --project <dir>`；历史用 `backfill --project <dir>`（执行前先展示预计
+session 数和磁盘占用）。
 
 ## 新项目默认开关
 
@@ -65,6 +98,22 @@ seamem-plugin auto-enable status
 seamem-plugin auto-enable off   # 新项目保持 inert
 seamem-plugin auto-enable on    # 新项目首次使用时自动开启
 ```
+
+## 老项目与历史回填
+
+`install` / `enable --project` 可以显式启用老项目。已有配置里的
+`enabled: false` 不会被新项目默认开关覆盖。要摄入安装之前的历史会话：
+
+```bash
+seamem-plugin backfill --project /path/to/old-project --harness claude-code
+seamem-plugin backfill --project /path/to/old-project --harness codex
+seamem-plugin backfill --project /path/to/old-project --harness dsh
+```
+
+不带 `--path` 时，backfill 会扫描该 harness 的 session 根目录，只保留记录 cwd
+属于当前项目的会话。`--path FILE`（可重复）或 `--path-dir DIR` 显式指定文件；
+显式路径按原样摄入。`--no-build` 只摄入、不构建分片。Codex/DSH watcher 现在也
+应用同样的 cwd 过滤，因此每个项目一个 watcher 不会再摄入其他项目的全部会话。
 
 ## MCP 工具（默认接口面）
 
@@ -123,11 +172,11 @@ seamem-plugin watch --harness codex             # 每 5 秒轮询
 seamem-plugin watch --harness codex --once      # 扫一轮后退出
 ```
 
-watcher 递归扫描 `<CODEX_HOME>/sessions`，按已存偏移只摄入每个 rollout 的新行，并对每个新增记录的 session 启动和 Claude Code Stop hook 相同的分离式 `build --session <id>`。Codex 适配已在真实 Codex 会话库上端到端验证，并在测试里用临时 `CODEX_HOME` 覆盖。
+watcher 递归扫描 `<CODEX_HOME>/sessions`，只保留记录 cwd 属于当前项目的 rollout，按已存偏移只摄入每个 rollout 的新行，并对每个新增记录的 session 启动和 Claude Code Stop hook 相同的分离式 `build --session <id>`。Codex 适配已在真实 Codex 会话库上端到端验证，并在测试里用临时 `CODEX_HOME` 覆盖。
 
 ## DeepSeek Harness (DSH)
 
-DSH 已获得端到端支持：Cordis 插件负责 `agent/pre-step` 召回，watcher 负责捕获，MCP client 条目负责工具面。DSH 每个会话保存在 `<DSH_HOME>/sessions/**/session.v4.jsonl.zstd`（`DSH_HOME` 默认 `~/.dsh`）。文件是 zstd 压缩的多帧 JSONL；正常 bootstrap 会安装 `zstandard` 和 `PyYAML` 依赖。
+DSH 已获得端到端支持：Cordis 插件负责 `agent/pre-step` 召回，watcher 负责捕获，MCP client 条目负责工具面。DSH 每个会话保存在 `<DSH_HOME>/sessions/**/session.v4.jsonl.zstd`（`DSH_HOME` 默认 `~/.dsh`）。文件是 zstd 压缩的多帧 JSONL；正常 bootstrap 会安装 `zstandard` 和 `PyYAML` 依赖。watcher 只保留记录 cwd 属于已安装 workspace 的会话。
 
 ```bash
 # 在希望 SeaMem 记住的 DSH workspace 中执行，或用 --project 指定
@@ -170,9 +219,17 @@ seamem-plugin install <harness> --dest DIR --project DIR
 
 `~/.seamem/install-state.json` 记录每一条受管理路径、备份、harness 和版本。`uninstall <harness>` 只删除有记录的项目，并保留备份；`--purge-state` 删除状态主目录（有保护）。`doctor` 检查 manifest、venv、分词器、状态、分片、hooks、共同安装的插件、项目 opt-in 和账本。
 
-## 评测
+## 实测效果
 
-一个可复现的原生 vs 插件记忆测试位于 [plugin/evals/memory-recall/README.md](plugin/evals/memory-recall/README.md)。
+![原生 agent vs SeaMem 插件](docs/assets/eval-summary.zh.svg)
+
+| 指标 | 原生 agent | SeaMem 插件 |
+|---|---:|---:|
+| 正确回答 | 3 / 24（12.5%） | 24 / 24（100%） |
+| 中位轮数 | 14 | 1 |
+| 总成本（48 次） | $3.26 | $1.11 |
+
+合成 8 题、3 次重复（每组 24 次）。问题依赖此前的决策、错误、路径或约定；原生组可以搜仓库，但没有会话记忆。这不是论文 benchmark。完整测试与打分见 [plugin/evals/memory-recall/README.md](plugin/evals/memory-recall/README.md)。
 
 ## 召回如何工作
 

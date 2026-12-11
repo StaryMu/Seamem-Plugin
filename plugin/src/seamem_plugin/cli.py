@@ -67,6 +67,18 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_backfill(args: argparse.Namespace) -> int:
+    """Ingest historical sessions for a project and optionally build shards."""
+    from . import watcher
+
+    harness = args.harness or 'claude-code'
+    cfg = _config(args.project, harness)
+    summary = watcher.backfill(cfg, harness=harness, paths=args.path,
+                               path_dir=args.path_dir, build=not args.no_build)
+    print(json.dumps(summary, ensure_ascii=False, sort_keys=True))
+    return 0
+
+
 def cmd_watch(args: argparse.Namespace) -> int:
     """Poll Codex session files and build sessions that gained records."""
     from . import watcher
@@ -242,6 +254,19 @@ def cmd_forget(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_baseline(args: argparse.Namespace) -> int:
+    """Capture install-time/known project roots without enabling them."""
+    from . import config, watcher
+
+    roots = watcher.legacy_project_roots()
+    if not args.dry_run:
+        config.ensure_global_defaults(roots)
+    print(json.dumps({'legacy_projects': len(roots), 'dry_run': bool(args.dry_run),
+                      'settings_file': str(config.settings_path())},
+                     indent=2, ensure_ascii=False))
+    return 0
+
+
 def cmd_auto_enable(args: argparse.Namespace) -> int:
     """Read or change the global "new projects start enabled" switch."""
     from . import config
@@ -289,6 +314,16 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument('--path', required=True)
     ingest.add_argument('--session', default=None)
     ingest.set_defaults(func=cmd_ingest)
+
+    backfill = sub.add_parser('backfill', parents=[common],
+                              help='ingest historical sessions for this project')
+    backfill.add_argument('--path', action='append', default=[],
+                          help='explicit transcript file (repeatable)')
+    backfill.add_argument('--path-dir', default=None,
+                          help='directory of transcripts for this harness')
+    backfill.add_argument('--no-build', action='store_true',
+                          help='ingest only; do not build shards')
+    backfill.set_defaults(func=cmd_backfill)
 
     watch = sub.add_parser('watch', parents=[common],
                            help='poll Codex or DSH session files and ingest new records')
@@ -349,6 +384,10 @@ def build_parser() -> argparse.ArgumentParser:
     uninstall.add_argument('--dry-run', action='store_true')
     uninstall.add_argument('--purge-state', action='store_true')
     uninstall.set_defaults(func=cmd_uninstall)
+
+    baseline = sub.add_parser('baseline', help='capture existing projects so they stay old/inert')
+    baseline.add_argument('--dry-run', action='store_true')
+    baseline.set_defaults(func=cmd_baseline)
 
     auto = sub.add_parser('auto-enable', help='global switch: enable new projects on first hook/MCP use')
     auto.add_argument('state', nargs='?', choices=('on', 'off', 'status'), default='status')

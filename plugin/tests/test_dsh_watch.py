@@ -27,10 +27,12 @@ except ImportError:  # pragma: no cover - environment dependent
 SESSION_TIME = 1735689600000
 
 
-def events(session_id: str, text: str = 'fix the DSH watcher') -> list[dict]:
+def events(session_id: str, text: str = 'fix the DSH watcher',
+           cwd: str | None = None) -> list[dict]:
+    cwd = cwd or os.environ.get('SEAMEM_TEST_CWD', '/work')
     return [
         {'type': 'session', 'version': 4, 'id': session_id,
-         'createdAt': SESSION_TIME, 'cwd': '/work'},
+         'createdAt': SESSION_TIME, 'cwd': cwd},
         {'type': 'user/message', 'seq': 0, 'time': SESSION_TIME + 1000,
          'data': {'content': [{'type': 'text', 'text': text}]}},
         {'type': 'assistant/message', 'seq': 1, 'time': SESSION_TIME + 2000,
@@ -67,16 +69,17 @@ class DshWatchCase(unittest.TestCase):
         self.session_dir = self.dsh_home / 'sessions' / 'workspace' / 'session-dsh-test'
         self.session_dir.mkdir(parents=True)
         self.archive = self.session_dir / 'session.v4.jsonl.zstd'
-        self.archive.write_bytes(frame(*events('session-dsh-test')))
+        self.archive.write_bytes(frame(*events('session-dsh-test', cwd=str(self.project))))
         environment = {
             'HOME': str(self.home), 'USERPROFILE': str(self.home),
             'SEAMEM_HOME': str(self.state), 'DSH_HOME': str(self.dsh_home),
             'CODEX_HOME': str(self.codex_home),
         }
+        environment['SEAMEM_TEST_CWD'] = str(self.project)
         patcher = mock.patch.dict(os.environ, environment, clear=False)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.cfg = config.load(str(self.project), 'dsh')
+        self.cfg = config.update(config.load(str(self.project), 'dsh'), enabled=True)
 
     def append(self, entry: dict) -> None:
         with self.archive.open('ab') as stream:
@@ -199,6 +202,15 @@ class BuildCapTests(DshWatchCase):
                 self.state['live'] -= 1
             return 0
 
+    def test_watch_skips_sessions_outside_the_project(self) -> None:
+        other = self.dsh_home / 'sessions' / 'other' / 'session.v4.jsonl.zstd'
+        other.parent.mkdir(parents=True)
+        other.write_bytes(frame(*events('session-other', cwd='/other')))
+        summary = watcher.watch(self.cfg, harness='dsh', once=True, spawn=False)
+        self.assertEqual(summary['files_scanned'], 2)
+        self.assertEqual(summary['records_inserted'], 4)
+        self.assertEqual(summary['sessions_gained'], 1)
+
     def test_max_builds_caps_concurrent_dsh_builds(self) -> None:
         for index in range(3):
             folder = self.dsh_home / 'sessions' / f's{index}'
@@ -257,7 +269,7 @@ class BuildCapTests(DshWatchCase):
         for index in range(3):
             folder = self.codex_home / 'sessions' / str(index)
             folder.mkdir(parents=True)
-            meta = {'type': 'session_meta', 'payload': {'id': f'cx-{index}', 'cwd': '/w'}}
+            meta = {'type': 'session_meta', 'payload': {'id': f'cx-{index}', 'cwd': str(self.project)}}
             message = {'type': 'response_item', 'payload': {
                 'type': 'message', 'role': 'user',
                 'content': [{'type': 'input_text', 'text': f'help {index}'}]}}

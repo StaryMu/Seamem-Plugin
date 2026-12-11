@@ -51,7 +51,7 @@ Only measured numbers are below. None is a leaderboard result, and none should b
 
 ### Engineering checks
 
-The plugin suite in this checkout ran 316 tests with 4 skipped, `OK`, on 2026-12-12. The skips are explicit opt-in or environment-condition skips, not silent passes.
+The plugin suite in this checkout ran 321 tests with 4 skipped, `OK`, on 2026-12-12. The skips are explicit opt-in or environment-condition skips, not silent passes.
 
 - `plugin/tests/test_package_smoke.py` starts the real launcher, `plugin/bin/seamem-run mcp`, and checks the MCP handshake, the four tool names and the JSON manifests.
 - `plugin/tests/test_integration.py` drives transcript ingest, shard build and structured recall, then asserts that the original sentence is returned and that thinking text is not. The render tests assert the `session=... ref=...` header.

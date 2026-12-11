@@ -189,29 +189,69 @@ def set_auto_enable(enabled: bool) -> dict[str, Any]:
     return values
 
 
-def ensure_global_defaults() -> None:
-    """Create the settings file on a fresh install with auto-enable on.
+def legacy_project_roots() -> list[str]:
+    """Project roots captured at install time as ``old`` projects."""
+    values = read_settings().get('legacy_projects')
+    if not isinstance(values, list):
+        return []
+    return [value for value in values if isinstance(value, str) and value.strip()]
 
-    An existing file is never rewritten, so an explicit ``off`` survives
-    reinstalling or upgrading.
+
+def project_is_legacy(root: str | Path) -> bool:
+    """Whether this project existed when the global defaults were captured.
+
+    If a session cwd was a subdirectory, the project root also counts as old.
     """
-    if not settings_path().exists():
-        set_auto_enable(True)
+    try:
+        target = Path(root).expanduser().resolve()
+    except OSError:
+        return False
+    for value in legacy_project_roots():
+        try:
+            base = Path(value).expanduser().resolve()
+        except OSError:
+            continue
+        # A recorded cwd may be a subdirectory of the project root. Only treat
+        # the target as old when it is that ancestor (or equal), not when the
+        # baseline is a broad parent such as the user's home directory.
+        if target == base or target in base.parents:
+            return True
+    return False
+
+
+def ensure_global_defaults(legacy_roots: list[str] | None = None) -> None:
+    """Create or upgrade global settings without overriding an explicit off.
+
+    A fresh install gets ``auto_enable_new_projects=true`` and, when provided,
+    the install-time legacy roots. An existing file keeps its switch; if it has
+    no baseline yet, the supplied roots are added once.
+    """
+    path = settings_path()
+    values = read_settings()
+    if not path.exists():
+        values = {'auto_enable_new_projects': True}
+    if legacy_roots is not None and 'legacy_projects' not in values:
+        values['legacy_projects'] = sorted({str(Path(root).expanduser().resolve())
+                                            for root in legacy_roots if str(root).strip()})
+    if not path.exists() or values != read_settings():
+        ensure_private_dir(path.parent)
+        write_atomic(path, json.dumps(values, indent=2, ensure_ascii=False) + '\n')
 
 
 def find_or_enable(root: str | Path | None = None,
                    harness: str | None = None) -> Config | None:
     """Return a project config, creating an enabled one when the switch is on.
 
-    Hooks and MCP read paths use this instead of :func:`find`: with the global
-    switch off (or absent, as on older installs) they stay inert and create
-    nothing. With it on, the project is opted in at the default ``minimal``
-    profile, exactly like a fresh ``install``.
+    The switch only applies to new projects: a root in the install-time
+    ``legacy_projects`` baseline stays untouched until explicitly enabled.
+    Hooks and MCP read paths use this instead of :func:`find`; with no switch
+    they stay inert and create nothing. With it on, a new project is opted in
+    at the default ``minimal`` profile, exactly like a fresh ``install``.
     """
     existing = find(root)
     if existing is not None:
         return existing
-    if not auto_enable_new_projects():
+    if not auto_enable_new_projects() or project_is_legacy(_project(root)):
         return None
     loaded = load(root, harness or os.environ.get('SEAMEM_HARNESS') or 'claude-code')
     return loaded if loaded.enabled else update(loaded, enabled=True)

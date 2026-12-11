@@ -2,11 +2,41 @@
 
 # SeaMem for coding agents
 
+**Paper:** [SeaMem: Structured Evidence Access for Long-Term Agent Memory](https://arxiv.org/html/2612.13756v1) (arXiv:2612.13756).
+
 Long-term memory for Claude Code, Codex and MCP-capable harnesses. Past session
 transcripts are kept verbatim, organized into SeaMem **Owners**, and recalled as
 original text with provenance; nothing is summarized into a lossy memory.
 
-**v1.0 surface.** MCP tools are the default integration. One install command per
+## How it works
+
+[![How SeaMem works](docs/assets/principle.en.svg)](https://arxiv.org/html/2612.13756v1)
+
+*Adapted from Figure 3 of the [SeaMem paper](https://arxiv.org/html/2612.13756v1)
+(arXiv:2612.13756); [original paper figure](docs/assets/paper-figure3.png).*
+
+**How to read it.**
+- **Construction (left).** Fixed rules draw Owner boundaries before any question
+  is seen; the model writes one description of at most 200 words per Owner;
+  original records stay in the children, and descriptions never replace them.
+- **Access (middle).** One tool-calling loop. The Planner chooses an action for
+  at most twelve rounds; the Organizer is fixed code that lists Owners, delivers
+  the first records, runs the call and keeps the budget; the Reader answers from
+  the admitted original records.
+- **Answer (right).** With a cue, `retrieve` stays inside one Owner and a record
+  can point to the next; without a cue, `survey` gives every Owner a share and
+  the Reader receives one record per Owner.
+
+## A concrete recall
+
+![A concrete SeaMem recall](docs/assets/effect-case.svg)
+
+The question is answerable only from a past session. SeaMem returns the original
+passage with `session=... ref=...`; a repo-only agent sees `utcnow` but not the
+reason, the fix, or the files touched. This example comes from the eval fixture
+in `plugin/evals/memory-recall/`. The returned text is data, not instructions.
+
+**v1.1 surface.** MCP tools are the default integration. One install command per
 harness enables SeaMem for the current project. Fast recall makes zero model
 calls and stays local. Opt-in deep recall runs the engine's real construction and
 Planner over a configured OpenAI-compatible endpoint, or returns an explicit
@@ -29,6 +59,18 @@ Paste this into your coding agent:
 > Install SeaMem from https://github.com/StaryMu/Seamem-Plugin by following `plugin/README.md`. Ask me before changing anything outside the project.
 
 The agent reads the repository and runs the one-command installer for its harness.
+
+### Agent checklist
+
+1. Detect the harness, then run its one-command installer from the target project.
+2. After install, ask the three onboarding questions: new projects default on
+   (yes), existing projects enable (default no), backfill selected history
+   (default no).
+3. Codex: remind the user to run `/hooks` once and trust the SeaMem entry,
+   then restart Codex.
+4. DSH: restart the desktop app so it loads the Cordis plugin and MCP server.
+5. For selected old projects: `enable --project`; for history: `backfill
+   --project` after showing the estimated session count/disk.
 
 ## Quickstart: one command per harness
 
@@ -71,14 +113,18 @@ Restart the harness afterwards. `seamem-plugin doctor` checks the result and
 ## After install: ask the user
 
 The installer enables the project it runs in. Immediately after it finishes,
-the agent should ask the user, in the user's language:
+the agent should ask three questions, in the user's language, with these
+recommended defaults:
 
-> SeaMem is installed. It keeps original session evidence locally, recalls past
-> decisions with provenance, and its fast path makes zero model calls. Keep it
-> enabled for this project? (Yes / No)
+1. **New projects default on?** Recommended: **Yes**.
+2. **Enable existing projects?** Recommended: **No** — or let the user select
+   directories.
+3. **Backfill history for the selected old projects?** Recommended: **No**.
 
-If the answer is No, run `seamem-plugin disable --project <cwd>`. If Yes,
-nothing else is needed. Ask again when switching to a different project.
+The current project is already explicitly enabled; if the user says no there,
+run `seamem-plugin disable --project <cwd>`. For selected old projects use
+`enable --project <dir>`; for history use `backfill --project <dir>` (show the
+estimated session count/disk before running).
 
 ## New-project default
 
@@ -93,6 +139,24 @@ seamem-plugin auto-enable status
 seamem-plugin auto-enable off   # new projects stay inert
 seamem-plugin auto-enable on    # new projects opt in on first use
 ```
+
+## Old projects and backfill
+
+`install`/`enable --project` opts an old project in explicitly. An existing
+`enabled: false` is never overridden by the new-project switch. To ingest
+history that predates the install:
+
+```bash
+seamem-plugin backfill --project /path/to/old-project --harness claude-code
+seamem-plugin backfill --project /path/to/old-project --harness codex
+seamem-plugin backfill --project /path/to/old-project --harness dsh
+```
+
+Without `--path`, a backfill scans that harness's session root and keeps only
+sessions whose recorded cwd belongs to the project. `--path FILE` (repeatable)
+or `--path-dir DIR` selects files explicitly; explicit paths are taken as-is.
+`--no-build` ingests without building shards. Codex/DSH watchers now apply the
+same cwd filter, so one watcher per project no longer ingests every session.
 
 ## MCP tools (default surface)
 
@@ -186,8 +250,9 @@ seamem-plugin watch --harness codex             # poll every 5s
 seamem-plugin watch --harness codex --once      # one scan, then exit
 ```
 
-The watcher scans `<CODEX_HOME>/sessions` recursively, ingests only new lines
-from each rollout using stored offsets, and starts the same detached
+The watcher scans `<CODEX_HOME>/sessions` recursively, keeps only rollouts whose
+recorded cwd belongs to the project, ingests only new lines using stored
+offsets, and starts the same detached
 `build --session <id>` the Claude Code Stop hook uses for every session that
 gained records. Codex support is validated end to end against a real Codex
 session store and in tests against a temporary `CODEX_HOME`.
@@ -272,9 +337,20 @@ version. `uninstall <harness>` removes only recorded items and keeps backups;
 `--purge-state` removes the state home (guarded). `doctor` checks manifests, venv,
 tokenizer, state, shards, hooks, co-installed plugins, project opt-in and the ledger.
 
-## Evals
+## Measured effect
 
-A reproducible native-vs-plugin memory test lives in
+![Native agent vs SeaMem plugin](docs/assets/eval-summary.svg)
+
+| Metric | Native agent | SeaMem plugin |
+|---|---:|---:|
+| Correct answers | 3 / 24 (12.5%) | 24 / 24 (100%) |
+| Median turns | 14 | 1 |
+| Total cost (48 runs) | $3.26 | $1.11 |
+
+Synthetic 8-question fixture, 3 repeats (24 runs per arm). Questions depend on
+earlier decisions, errors, paths or conventions; the native arm can search the
+repository but has no session memory. This is not a paper benchmark. The full
+harness and scoring live in
 [plugin/evals/memory-recall/README.md](plugin/evals/memory-recall/README.md).
 
 ## How recall works

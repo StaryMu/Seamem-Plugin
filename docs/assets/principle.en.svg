@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="650" viewBox="0 0 1200 650" role="img" aria-labelledby="title desc">
+  <title id="title">How SeaMem works</title>
+  <desc id="desc">Construction runs before any question: fixed rules draw Owner boundaries and one description is written per Owner, with originals kept. Access is one tool-calling loop: the Planner chooses retrieve or survey, the Organizer enforces the budget, and the Reader answers from original records.</desc>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>
+  </defs>
+  <rect width="1200" height="650" fill="#f8fafc"/>
+  <text x="40" y="50" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="30" font-weight="800" fill="#0f172a">How SeaMem works</text>
+  <text x="40" y="78" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="15" fill="#64748b">Adapted from Figure 3 · build once; retrieve or survey at access; answers from original records</text>
+  <text x="1160" y="50" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12" fill="#94a3b8">arXiv:2612.13756</text>
+
+  <rect x="40" y="105" width="350" height="420" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="64" y="140" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="18" font-weight="800" fill="#0f172a">1 · Memory construction</text>
+  <text x="64" y="162" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12" fill="#64748b">Before any question; boundaries are fixed rules.</text>
+  <rect x="64" y="180" width="302" height="86" rx="10" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="80" y="204" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="14" font-weight="700" fill="#334155">History</text>
+  <text x="80" y="224" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12" fill="#64748b">Original records, not pre-summarized</text>
+  <rect x="80" y="236" width="50" height="18" rx="9" fill="#e2e8f0"/><text x="105" y="249" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#475569">A</text>
+  <rect x="138" y="236" width="50" height="18" rx="9" fill="#e2e8f0"/><text x="163" y="249" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#475569">B</text>
+  <rect x="196" y="236" width="50" height="18" rx="9" fill="#e2e8f0"/><text x="221" y="249" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#475569">C</text>
+  <rect x="254" y="236" width="50" height="18" rx="9" fill="#e2e8f0"/><text x="279" y="249" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#475569">D</text>
+  <line x1="215" y1="266" x2="215" y2="292" stroke="#64748b" stroke-width="2" marker-end="url(#arr)"/>
+  <rect x="64" y="298" width="302" height="150" rx="10" fill="#ecfeff" stroke="#67e8f9"/>
+  <text x="80" y="322" font-family="Inter, sans-serif" font-size="14" font-weight="700" fill="#0e7490">Fixed rules draw Owner boundaries</text>
+  <text x="80" y="344" font-family="Inter, sans-serif" font-size="12" fill="#155e75">One ≤200-word description per Owner</text>
+  <text x="80" y="364" font-family="Inter, sans-serif" font-size="12" fill="#155e75">Originals stay in children; descriptions</text>
+  <text x="80" y="380" font-family="Inter, sans-serif" font-size="12" fill="#155e75">never replace them</text>
+  <rect x="80" y="392" width="62" height="22" rx="6" fill="#ffffff" stroke="#67e8f9"/><text x="111" y="407" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#0e7490">Owner A</text>
+  <rect x="150" y="392" width="62" height="22" rx="6" fill="#ffffff" stroke="#67e8f9"/><text x="181" y="407" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#0e7490">Owner B</text>
+  <rect x="220" y="392" width="62" height="22" rx="6" fill="#ffffff" stroke="#67e8f9"/><text x="251" y="407" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#0e7490">Owner C</text>
+  <rect x="290" y="392" width="62" height="22" rx="6" fill="#ffffff" stroke="#67e8f9"/><text x="321" y="407" text-anchor="middle" font-size="10" font-family="Inter, sans-serif" fill="#0e7490">Owner D</text>
+  <text x="80" y="434" font-family="Inter, sans-serif" font-size="12" fill="#64748b">Directory lists every Owner for access</text>
+  <text x="64" y="492" font-family="Inter, sans-serif" font-size="12" font-style="italic" fill="#94a3b8">Built once; new sessions append incrementally</text>
+
+  <rect x="410" y="105" width="500" height="420" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="434" y="140" font-family="Inter, sans-serif" font-size="18" font-weight="800" fill="#0f172a">2 · Memory access</text>
+  <text x="434" y="162" font-family="Inter, sans-serif" font-size="12" fill="#64748b">One tool-calling loop; the Planner is the only component that decides</text>
+  <rect x="434" y="180" width="150" height="76" rx="10" fill="#fff7ed" stroke="#fdba74"/>
+  <text x="509" y="205" text-anchor="middle" font-family="Inter, sans-serif" font-size="14" font-weight="800" fill="#9a3412">Planner</text>
+  <text x="509" y="224" text-anchor="middle" font-size="11" font-family="Inter, sans-serif" fill="#9a3412">chooses, ≤12 rounds</text>
+  <line x1="584" y1="218" x2="616" y2="218" stroke="#64748b" stroke-width="2" marker-end="url(#arr)"/>
+  <rect x="622" y="176" width="264" height="190" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="638" y="200" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#334155">Tools</text>
+  <rect x="638" y="212" width="232" height="40" rx="7" fill="#ecfeff" stroke="#67e8f9"/>
+  <text x="650" y="230" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#0e7490">retrieve · with a cue</text>
+  <text x="650" y="245" font-family="Inter, sans-serif" font-size="10" fill="#155e75">Read one Owner; a record can point onward</text>
+  <rect x="638" y="258" width="232" height="38" rx="7" fill="#f0fdf4" stroke="#86efac"/>
+  <text x="650" y="275" font-family="Inter, sans-serif" font-size="12" font-weight="700" fill="#166534">survey · without a cue</text>
+  <text x="650" y="289" font-family="Inter, sans-serif" font-size="10" fill="#166534">Each Owner gets a share of the budget</text>
+  <text x="650" y="318" font-family="Inter, sans-serif" font-size="10" fill="#64748b">browse · review · finish · global search</text>
+  <rect x="434" y="380" width="214" height="96" rx="10" fill="#f1f5f9" stroke="#cbd5e1"/>
+  <text x="450" y="404" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#334155">Organizer</text>
+  <text x="450" y="423" font-family="Inter, sans-serif" font-size="10" fill="#64748b">Fixed code, no model call</text>
+  <text x="450" y="441" font-family="Inter, sans-serif" font-size="10" fill="#64748b">list Owners · first records</text>
+  <text x="450" y="457" font-family="Inter, sans-serif" font-size="10" fill="#64748b">run the call · keep the budget</text>
+  <line x1="648" y1="428" x2="660" y2="428" stroke="#64748b" stroke-width="2" marker-end="url(#arr)"/>
+  <rect x="664" y="380" width="222" height="96" rx="10" fill="#0f172a"/>
+  <text x="680" y="404" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#67e8f9">Evidence</text>
+  <text x="680" y="423" font-family="Inter, sans-serif" font-size="10" fill="#e2e8f0">Only original records</text>
+  <text x="680" y="441" font-family="Inter, sans-serif" font-size="10" fill="#e2e8f0">Descriptions sit beside them,</text>
+  <text x="680" y="457" font-family="Inter, sans-serif" font-size="10" fill="#e2e8f0">never in their place</text>
+  <text x="434" y="500" font-family="Inter, sans-serif" font-size="11" fill="#94a3b8">Planner decides; Organizer executes; Reader answers</text>
+
+  <rect x="930" y="105" width="230" height="420" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="954" y="140" font-family="Inter, sans-serif" font-size="18" font-weight="800" fill="#0f172a">3 · Answer</text>
+  <text x="954" y="162" font-family="Inter, sans-serif" font-size="12" fill="#64748b">Reader answers from originals</text>
+  <rect x="954" y="182" width="182" height="132" rx="10" fill="#fff7ed" stroke="#fdba74"/>
+  <text x="970" y="206" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#9a3412">With a cue</text>
+  <text x="970" y="226" font-family="Inter, sans-serif" font-size="11" fill="#9a3412">retrieve enters one Owner</text>
+  <text x="970" y="248" font-family="Inter, sans-serif" font-size="11" fill="#9a3412">schedule → dates</text>
+  <text x="970" y="270" font-family="Inter, sans-serif" font-size="11" fill="#9a3412">read the dates in the plan</text>
+  <text x="970" y="294" font-family="Inter, sans-serif" font-size="11" fill="#166534">✓ originals + refs</text>
+  <rect x="954" y="330" width="182" height="132" rx="10" fill="#f0fdf4" stroke="#86efac"/>
+  <text x="970" y="354" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#166534">Without a cue</text>
+  <text x="970" y="374" font-family="Inter, sans-serif" font-size="11" fill="#166534">survey one per Owner</text>
+  <text x="970" y="396" font-family="Inter, sans-serif" font-size="11" fill="#166534">covers every requirement</text>
+  <text x="970" y="418" font-family="Inter, sans-serif" font-size="11" fill="#166534">not only the most similar pool</text>
+  <text x="970" y="442" font-family="Inter, sans-serif" font-size="11" fill="#166534">✓ originals + refs</text>
+  <text x="954" y="492" font-family="Inter, sans-serif" font-size="11" font-style="italic" fill="#94a3b8">Same structure, two ways to read</text>
+
+  <rect x="40" y="558" width="1120" height="42" rx="21" fill="#e0f2fe"/>
+  <text x="600" y="585" text-anchor="middle" font-family="Inter, sans-serif" font-size="15" font-weight="600" fill="#075985">Build once · Planner chooses retrieve / survey · Organizer keeps budget · Reader answers from originals</text>
+</svg>

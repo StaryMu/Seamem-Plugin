@@ -24,10 +24,10 @@ def _line(entry: dict) -> str:
     return json.dumps(entry, ensure_ascii=False) + '\n'
 
 
-def _entries() -> list[dict]:
+def _entries(cwd: str = '/work', session_id: str = 'cx-watch') -> list[dict]:
     return [
         {'timestamp': 't0', 'type': 'session_meta',
-         'payload': {'id': 'cx-watch', 'cwd': '/work'}},
+         'payload': {'id': session_id, 'cwd': cwd}},
         {'timestamp': 't1', 'type': 'response_item', 'payload': {
             'type': 'message', 'role': 'user',
             'content': [{'type': 'input_text', 'text': 'fix the watcher bug'}]}},
@@ -50,13 +50,13 @@ class WatcherCase(unittest.TestCase):
         self.sessions = self.codex_home / 'sessions' / '2026' / '12' / '11'
         self.sessions.mkdir(parents=True)
         self.rollout = self.sessions / 'rollout-2026-12-11T00-00-00-cx-watch.jsonl'
-        self.rollout.write_text(''.join(_line(entry) for entry in _entries()), encoding='utf-8')
+        self.rollout.write_text(''.join(_line(entry) for entry in _entries(str(self.project))), encoding='utf-8')
         environment = {'HOME': str(self.home), 'USERPROFILE': str(self.home),
                        'SEAMEM_HOME': str(self.state), 'CODEX_HOME': str(self.codex_home)}
         patcher = mock.patch.dict(os.environ, environment, clear=False)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.cfg = config.load(str(self.project), 'codex')
+        self.cfg = config.update(config.load(str(self.project), 'codex'), enabled=True)
 
     def record_count(self) -> int:
         with Store(self.cfg.db_path) as store:
@@ -116,6 +116,38 @@ class WatchTests(WatcherCase):
         self.assertIs(popen.call_args.kwargs['start_new_session'], True)
         self.assertEqual(popen.call_args.kwargs['stdout'], watcher.subprocess.DEVNULL)
         self.assertEqual(popen.call_args.kwargs['stderr'], watcher.subprocess.DEVNULL)
+
+    def test_watch_skips_sessions_outside_the_project(self) -> None:
+        other = self.sessions / 'rollout-other.jsonl'
+        other.write_text(''.join(_line(entry) for entry in _entries('/other', 'cx-other')),
+                         encoding='utf-8')
+        summary = watcher.watch(self.cfg, once=True, spawn=False)
+        self.assertEqual(summary['files_scanned'], 2)
+        self.assertEqual(summary['records_inserted'], 2)
+        self.assertEqual(self.record_count(), 2)
+
+    def test_backfill_explicit_path_ingests_without_engine_build(self) -> None:
+        summary = watcher.backfill(self.cfg, harness='codex',
+                                   paths=[str(self.rollout)], build=False)
+        self.assertEqual(summary['files_ingested'], 1)
+        self.assertEqual(summary['records_inserted'], 2)
+        self.assertEqual(summary['sessions_built'], 0)
+        self.assertEqual(self.record_count(), 2)
+
+    def test_disabled_project_is_not_ingested(self) -> None:
+        disabled = config.update(self.cfg, enabled=False)
+        summary = watcher.watch(disabled, once=True, spawn=False)
+        self.assertTrue(summary.get('disabled'))
+        self.assertEqual(summary['records_inserted'], 0)
+        self.assertEqual(self.record_count(), 0)
+
+    def test_legacy_baseline_keeps_old_projects_inert(self) -> None:
+        legacy = self.tmp / 'legacy-project'
+        legacy.mkdir()
+        config.ensure_global_defaults([str(legacy)])
+        self.assertTrue(config.project_is_legacy(legacy))
+        self.assertIsNone(config.find_or_enable(legacy, 'codex'))
+        self.assertIsNone(config.find(legacy))
 
     def test_spawn_false_never_starts_a_build(self) -> None:
         with mock.patch.object(watcher.subprocess, 'Popen') as popen:

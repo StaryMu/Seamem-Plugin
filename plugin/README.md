@@ -6,7 +6,15 @@ Long-term memory for Claude Code, Codex and MCP-capable harnesses. Past session
 transcripts are kept verbatim, organized into SeaMem **Owners**, and recalled as
 original text with provenance; nothing is summarized into a lossy memory.
 
-**v1.0 surface.** MCP tools are the default integration. One install command per
+## How it works
+
+[![How SeaMem works](../docs/assets/principle.en.svg)](https://arxiv.org/html/2612.13756v1)
+
+Adapted from Figure 3 of the [SeaMem paper](https://arxiv.org/html/2612.13756v1)
+(arXiv:2612.13756). The repository README has a concrete recall and the
+[native-vs-plugin measurement](../README.md#measured-effect).
+
+**v1.1 surface.** MCP tools are the default integration. One install command per
 harness enables SeaMem for the current project. Fast recall makes zero model
 calls and stays local. Opt-in deep recall runs the engine's real construction and
 Planner over a configured OpenAI-compatible endpoint, or returns an explicit
@@ -29,6 +37,18 @@ Paste this into your coding agent:
 > Install SeaMem from https://github.com/StaryMu/Seamem-Plugin by following `plugin/README.md`. Ask me before changing anything outside the project.
 
 The agent reads the repository and runs the one-command installer for its harness.
+
+### Agent checklist
+
+1. Detect the harness, then run its one-command installer from the target project.
+2. After install, ask the three onboarding questions: new projects default on
+   (yes), existing projects enable (default no), backfill selected history
+   (default no).
+3. Codex: remind the user to run `/hooks` once and trust the SeaMem entry,
+   then restart Codex.
+4. DSH: restart the desktop app so it loads the Cordis plugin and MCP server.
+5. For selected old projects: `enable --project`; for history: `backfill
+   --project` after showing the estimated session count/disk.
 
 ## Quickstart: one command per harness
 
@@ -80,14 +100,15 @@ Restart the harness afterwards. `seamem-plugin doctor` checks the result and
 ## After install: ask the user
 
 The installer enables the project it runs in. Immediately after it finishes,
-the agent should ask the user, in the user's language:
+the agent should ask three questions, with these recommended defaults:
 
-> SeaMem is installed. It keeps original session evidence locally, recalls past
-> decisions with provenance, and its fast path makes zero model calls. Keep it
-> enabled for this project? (Yes / No)
+1. **New projects default on?** Recommended: **Yes**.
+2. **Enable existing projects?** Recommended: **No** — or select directories.
+3. **Backfill history for the selected old projects?** Recommended: **No**.
 
-If the answer is No, run `seamem-plugin disable --project <cwd>`. If Yes,
-nothing else is needed. Ask again when switching to a different project.
+If the user declines the current project, run
+`seamem-plugin disable --project <cwd>`. For selected old projects use
+`enable --project <dir>`; history is `backfill --project <dir>`.
 
 ## New-project default
 
@@ -102,6 +123,14 @@ seamem-plugin auto-enable status
 seamem-plugin auto-enable off   # new projects stay inert
 seamem-plugin auto-enable on    # new projects opt in on first use
 ```
+
+## Old projects and backfill
+
+`backfill --project` ingests history that predates the install. Without
+`--path`, it scans the harness root and keeps sessions whose recorded cwd is
+inside the project; `--path` / `--path-dir` select files explicitly and
+`--no-build` ingests only. Existing `enabled: false` is never overridden by the
+new-project switch.
 
 ## MCP tools (default surface)
 

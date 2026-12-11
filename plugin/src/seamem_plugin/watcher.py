@@ -19,13 +19,14 @@ per session at once.
 from __future__ import annotations
 
 from dataclasses import replace
+import json
 import logging
 import os
 from pathlib import Path
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import Any, Iterable
 
 from . import config
 from .parsers import for_harness, load_entry
@@ -76,6 +77,138 @@ def scan_sessions(home: str | Path, harness: str = DEFAULT_HARNESS) -> list[Path
     return sorted(files, key=lambda path: (-_mtime(path), str(path)))
 
 
+def claude_projects() -> Path:
+    """Claude Code's transcript root (``$CLAUDE_CONFIG_DIR/projects``)."""
+    base = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude').expanduser()
+    return base / 'projects'
+
+
+def legacy_project_roots() -> list[str]:
+    """Project roots seen before install, used to keep old projects inert.
+
+    Existing SeaMem configs count, as do cwds recorded in Claude Code, Codex
+    and DSH session metadata. Only headers are read; no transcript is ingested.
+    """
+    roots: set[str] = set()
+    state = Path(os.environ.get('SEAMEM_HOME') or Path.home() / config.APP_DIR_NAME)
+    projects = state / 'projects'
+    if projects.is_dir():
+        for path in projects.glob('*/config.json'):
+            try:
+                raw = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError, TypeError):
+                continue
+            value = raw.get('project_root') if isinstance(raw, dict) else None
+            if isinstance(value, str) and value.strip():
+                roots.add(str(Path(value).expanduser().resolve()))
+
+    for harness in ('claude-code', 'codex', 'dsh'):
+        try:
+            module = for_harness(harness)
+            if harness == 'claude-code':
+                files = sorted(claude_projects().rglob('*.jsonl'))
+            else:
+                files = scan_sessions(_harness_home(harness), harness)
+            for path in files:
+                cwd = _session_cwd(path, module)
+                if cwd:
+                    roots.add(str(Path(cwd).expanduser().resolve()))
+        except (ImportError, OSError, ValueError):
+            continue
+    return sorted(roots)
+
+
+def _within(path: str | Path, root: str | Path) -> bool:
+    """Whether ``path`` is ``root`` or one of its descendants."""
+    try:
+        value = Path(path).expanduser().resolve()
+        base = Path(root).expanduser().resolve()
+    except OSError:
+        return False
+    return value == base or base in value.parents
+
+
+def _session_cwd(path: Path, module: Any) -> str:
+    """Session cwd from the parser's cheap header probe, or ``''``."""
+    probe = getattr(module, 'session_cwd', None)
+    if not callable(probe):
+        return ''
+    try:
+        return str(probe(path) or '')
+    except (OSError, ValueError, ImportError):
+        return ''
+
+
+def _belongs(path: Path, module: Any, project_root: str | Path) -> bool:
+    """A watcher only consumes sessions whose cwd is inside its project."""
+    cwd = _session_cwd(path, module)
+    return not cwd or _within(cwd, project_root)
+
+
+def _backfill_files(module: Any, paths: Iterable[str] | None,
+                    path_dir: str | None) -> list[Path]:
+    if paths:
+        return [Path(path).expanduser() for path in paths]
+    pattern = _PATTERNS.get(module.HARNESS, '*.jsonl')
+    if path_dir:
+        return sorted(Path(path_dir).expanduser().rglob(pattern))
+    if module.HARNESS == 'claude-code':
+        return sorted(claude_projects().rglob('*.jsonl'))
+    return scan_sessions(_harness_home(module.HARNESS), module.HARNESS)
+
+
+def backfill(config: config.Config, *, harness: str = 'claude-code',
+             paths: Iterable[str] | None = None, path_dir: str | None = None,
+             build: bool = True) -> dict[str, Any]:
+    """Ingest historical transcripts for one project and optionally build.
+
+    Explicit ``paths`` and ``path_dir`` are taken as-is; a bare call scans the
+    harness's session root and keeps only sessions whose recorded cwd belongs
+    to ``config.project_root``. This is the old-project counterpart to the
+    live watcher, which applies the same cwd filter on every cycle.
+    """
+    module = for_harness(harness)
+    cfg = replace(config, harness=module.HARNESS)
+    files = _backfill_files(module, paths, path_dir)
+    explicit = bool(paths or path_dir)
+    selected = [path for path in files
+                if explicit or _belongs(path, module, cfg.project_root)]
+    inserted = 0
+    sessions: list[str] = []
+    errors: list[str] = []
+    with Store(cfg.db_path) as store:
+        for path in selected:
+            try:
+                canonical = _session_hint(path, module)
+                count, gained = _ingest_file(store, module, path, canonical)
+            except Exception as exc:  # one unreadable file must not stop the scan
+                errors.append(f'{path}: {exc}')
+                continue
+            inserted += count
+            for session_id in gained:
+                if session_id not in sessions:
+                    sessions.append(session_id)
+    built: list[Any] = []
+    if build:
+        from . import engine_bridge
+        for session_id in sessions:
+            try:
+                built.append(engine_bridge.build_session(cfg, session_id)['epoch'])
+            except Exception as exc:  # report per-session failures and continue
+                errors.append(f'{session_id}: {exc}')
+    return {
+        'harness': module.HARNESS,
+        'project_root': cfg.project_root,
+        'files_seen': len(files),
+        'files_ingested': len(selected),
+        'records_inserted': inserted,
+        'sessions_gained': len(sessions),
+        'sessions_built': len(built) if build else 0,
+        'built': built,
+        'errors': errors,
+    }
+
+
 def watch(config: config.Config, *, harness: str = DEFAULT_HARNESS,
           interval: float = 5.0, once: bool = False,
           max_cycles: int | None = None, spawn: bool = True,
@@ -87,6 +220,11 @@ def watch(config: config.Config, *, harness: str = DEFAULT_HARNESS,
     ``spawn=False`` keeps tests side-effect free while still reporting gained
     sessions.
     """
+    if not config.enabled:
+        return {'disabled': True, 'harness': harness, 'files_scanned': 0,
+                'records_inserted': 0, 'sessions_built': 0, 'builds_started': 0,
+                'sessions_gained': 0, 'max_builds': max(1, int(max_builds)),
+                'pending_builds': 0, 'cycles': 0, 'errors': []}
     limit = max(1, int(max_builds))
     summary: dict[str, Any] = {
         'files_scanned': 0,
@@ -132,6 +270,9 @@ def _cycle(cfg: config.Config, harness: str, spawn: bool, max_builds: int,
     errors: list[str] = []
     with Store(cfg.db_path) as store:
         for path in files:
+            if not _belongs(path, module, cfg.project_root):
+                logger.debug('watch: skipping %s (cwd outside %s)', path, cfg.project_root)
+                continue
             try:
                 canonical = _session_hint(path, module)
                 count, gained = _ingest_file(store, module, path, canonical)

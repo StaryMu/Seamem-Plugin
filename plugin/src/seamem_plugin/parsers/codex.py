@@ -39,6 +39,30 @@ _OUTPUT_TYPES = ('function_call_output', 'custom_tool_call_output')
 _REASONING_TYPES = ('reasoning', 'agent_reasoning')
 
 
+def session_cwd(path: str | Path) -> str:
+    """Working directory from the leading Codex metadata, or ``''``."""
+    target = Path(path)
+    try:
+        with target.open('rb') as stream:
+            for _ in range(50):
+                raw = stream.readline()
+                if not raw:
+                    break
+                if b'"cwd"' not in raw and b'session_meta' not in raw and b'turn_context' not in raw:
+                    continue
+                entry = load_entry(raw)
+                if not isinstance(entry, dict):
+                    continue
+                payload = entry.get('payload')
+                for value in ((payload.get('cwd') if isinstance(payload, dict) else None),
+                              entry.get('cwd')):
+                    if isinstance(value, str) and value.strip():
+                        return value.strip()
+    except OSError:
+        pass
+    return ''
+
+
 def parse(path: str | Path, *, byte_offset: int = 0, line_offset: int = 0,
           max_lines: int = 4000) -> tuple[list[Record], int, int]:
     """Incrementally parse a Codex rollout, returning ``(records, byte, line)``."""

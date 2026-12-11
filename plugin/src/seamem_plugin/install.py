@@ -430,7 +430,15 @@ def install(harness: str, *, dest: str | None = None, apply: bool = False,
         pointer = state_home() / 'plugin-root'
         ensure_private_dir(pointer.parent)
         pointer.write_text(str(root) + '\n', encoding='utf-8')
-        ensure_global_defaults()
+        legacy = None
+        try:
+            from . import watcher
+            from .config import read_settings, settings_path
+            if not settings_path().exists() or 'legacy_projects' not in read_settings():
+                legacy = watcher.legacy_project_roots()
+        except Exception:  # baseline capture must never block install
+            legacy = None
+        ensure_global_defaults(legacy)
     if name == 'claude-code':
         changed = _claude_live(root, plan) if live else _claude_sandbox(root, target, plan)
     elif name == 'codex':

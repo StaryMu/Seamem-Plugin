@@ -51,7 +51,7 @@
 
 ### 工程检查
 
-本次 checkout 中的插件测试套件于 2026-12-12 运行了 316 个测试，跳过 4 个，结果为 `OK`。跳过是显式的 opt-in 或环境条件跳过，不是静默通过。
+本次 checkout 中的插件测试套件于 2026-12-12 运行了 321 个测试，跳过 4 个，结果为 `OK`。跳过是显式的 opt-in 或环境条件跳过，不是静默通过。
 
 - `plugin/tests/test_package_smoke.py` 启动真实的启动器 `plugin/bin/seamem-run mcp`，检查 MCP 握手、四个工具名和 JSON manifest。
 - `plugin/tests/test_integration.py` 驱动会话摄入、分片构建和结构化召回，然后断言返回了原句、且没有返回思考文本。渲染测试断言 `session=... ref=...` 头。
