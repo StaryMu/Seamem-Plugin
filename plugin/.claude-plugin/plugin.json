@@ -1,0 +1,12 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "seamem",
+  "version": "0.3.0",
+  "description": "Evidence-first long-term memory for coding agents: past session transcripts, recalled as original text with provenance.",
+  "author": { "name": "SeaMem contributors" },
+  "homepage": "https://github.com/StaryMu/Seamem-Plugin",
+  "repository": "https://github.com/StaryMu/Seamem-Plugin",
+  "license": "MIT",
+  "keywords": ["memory", "long-term-memory", "transcripts", "rag", "context"],
+  "skills": ["./skills"]
+}

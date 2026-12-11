@@ -1,0 +1,23 @@
+"""Frozen functions executed by name; see load_functions in seamem.py."""
+
+def normalize(text):
+    text=unicodedata.normalize('NFKC',text).casefold()
+    return ' '.join(''.join(' ' if unicodedata.category(c)[0] in ('P','Z') else c for c in text).split())
+
+
+def normalized_bind(response,request,snapshot_hash,member_refs,member_text,*,attempt=0):
+    clean=deepcopy(response);dropped=[]
+    errors=old.gd.validate_response(clean,member_text,request['payload']['description_word_limit'])
+    nonentity=[e for e in errors if not e.startswith('ungrounded_entity:')]
+    if isinstance(clean,dict) and isinstance(clean.get('entities'),list) and 'entities_schema' not in errors:
+        corpus=' '+normalize(member_text)+' '
+        kept=[]
+        for entity in clean['entities']:
+            term=normalize(entity)
+            if term and ' '+term+' ' in corpus:kept.append(entity)
+            else:dropped.append(entity)
+        clean['entities']=kept
+    return dict(snapshot_hash=snapshot_hash,request_sha256=old.digest(old.canonical(request)),
+        member_refs=member_refs,response=clean,original_response=response,errors=nonentity,
+        dropped_entities=dropped,attempt=attempt,status='flagged' if nonentity else 'accepted',
+        routing_only=True,raw_source_fact_certified=False,normalization='NFKC case whitespace punctuation; no semantic paraphrase matching')

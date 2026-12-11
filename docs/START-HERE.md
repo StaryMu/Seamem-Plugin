@@ -1,0 +1,176 @@
+[English](START-HERE.md) | [简体中文](START-HERE.zh-CN.md)
+
+# Start here
+
+This repository has two layers. `engine/` is the paper's engine, kept here because the plugin builds on it. The full paper reproduction pipeline (MemoryAgentBench configs, membership, runner, scoring) is preserved on the `paper-code` branch. `plugin/` is a separate harness integration for Claude Code, Codex and other MCP-capable agents. It is new here, it is not part of the paper's contribution, and the paper does not evaluate it. If you want to use memory in a coding agent, go to section 4. For the idea and the evidence, read sections 1 to 3.
+
+## 1. Where the innovation comes from
+
+### The problem
+
+Coding agents start each session from zero. Curated memory files (`CLAUDE.md`, `AGENTS.md`, `MEMORY.md`) hold rules a human decided to keep; they do not hold what was tried, why a decision was made, or which file changed. That history sits in session transcripts, but the next session cannot search it, and grep over the repository cannot recover a conversation that was never written into the repository. Summarizing old sessions is lossy: a summary can drop the exact error string, the rejected alternative, or the source line that made a decision correct.
+
+### What the SeaMem paper does
+
+The paper keeps history verbatim and makes access to it structured.
+
+- Evidence stays as source text; it is not rewritten into a summary.
+- Evidence is organized into **Owners**, progressively disclosed local read scopes. **Families** connect related evidence across Owner scopes so an activated group can be read together.
+- Construction, query-time access and answering are separate roles. A **Planner** follows cues across Owners; a **structured read** gives every Owner a share of the budget when the question carries no usable cue.
+- The Reader always receives original source text. Generated descriptions are used only for routing, never as the answer.
+
+The paper is **SeaMem: Structured Evidence Access for Long-Term Agent Memory** by Zian Zhao, Mingxing Mu and Lu Mi: [arXiv:2612.13756](https://arxiv.org/abs/2612.13756), also an ICLR 2027 submission. See [PAPERS.md](PAPERS.md) for citation details.
+
+### What this repository adds
+
+The paper code builds and queries memory on MemoryAgentBench. It does not install itself into a harness or decide when a harness should see memory. The new layer is `plugin/`:
+
+- a plugin shell for Claude Code (hooks, MCP server, `recall` skill, one-command installer) and thin adapters for Claude Code, Codex and DeepSeek, each writing only a recorded, reversible integration;
+- four MCP tools as the default surface: `seamem_search`, `seamem_recall_deep`, `seamem_remember`, `seamem_stats`;
+- opt-in hooks with profiles (`off`, `minimal`, `standard`, `full`), a per-project opt-in, and inert behavior in every project not installed;
+- a 0-model-call fast path: transcript ingest, 0-call `FusionMemory.ingest` with no claims, `structure_owners.build()`, then BM25 over Owner nodes with recency and kind weights;
+- an opt-in deep path that runs the engine's real construction and Planner with hard caps (40 calls per question, 12 Planner rounds, 272k input tokens) and an optional USD ceiling;
+- an eval fixture and scorer in `plugin/evals/memory-recall/`.
+
+### Upstream versus new
+
+| Area | Paper code, upstream | New in this repository |
+|---|---|---|
+| SeaMem engine | `engine/` | unchanged, kept on `main` for the plugin |
+| Paper reproduction pipeline | `paper-code` branch (`configs/`, `data/membership.json`, root `tests/`, `runner.py`, `scoring.py`, `prepare_mab.py`) | not on `main` |
+| Harness integration | none | `plugin/src/seamem_plugin/`, hooks, MCP, installer, CLI |
+| Integration eval | none | `plugin/evals/memory-recall/` |
+| New docs | none | `docs/START-HERE.md`, `docs/PAPERS.md` |
+| Third-party code | `engine/vendor/mab*` (MIT, see `licenses/`) | not ours |
+
+Two limits follow. The fast path is not the paper's full pipeline: it skips generated descriptions, Families and the Planner. The deep path does run the real construction and Planner, but it returns the Planner's evidence packet, not a synthesized answer, and it has been tested against a fake Chat Completions backend only. No live endpoint has been validated here.
+
+## 2. How good are the results
+
+Only measured numbers are below. None is a leaderboard result, and none should be quoted without the method and caveats.
+
+### Engineering checks
+
+The plugin suite in this checkout ran 237 tests with 3 skipped by design, `OK`, on 2026-12-11. The skips are explicit opt-in or environment-condition skips, not silent passes.
+
+- `plugin/tests/test_package_smoke.py` starts the real launcher, `plugin/bin/seamem-run mcp`, and checks the MCP handshake, the four tool names and the JSON manifests.
+- `plugin/tests/test_integration.py` drives transcript ingest, shard build and structured recall, then asserts that the original sentence is returned and that thinking text is not. The render tests assert the `session=... ref=...` header.
+- Installer tests run in a temporary `HOME` and `SEAMEM_HOME` with the network bootstrap mocked. They assert that every planned path stays inside the temp tree, that uninstall removes only recorded items, and that the Codex config returns to its original bytes. The real network bootstrap is not exercised.
+- CI installs the pinned engine dependencies and fails if the engine integration test skips.
+
+### The memory fixture
+
+`plugin/evals/memory-recall/` has three synthetic coding sessions and eight questions. The project source does not contain the answers; only the transcripts do. The sessions cover a cache decision (redis to sqlite), an 8-hour timezone bug and a rejected asyncio rewrite. A question is content-correct only when all expected terms appear and the answer does not refuse to recall.
+
+The clean 3-repeat run used 8 questions, 2 arms and 3 repeats, 48 runs in total. Both arms were restricted to Read, Grep and Glob; Bash attempts were blocked. The run used Claude Code 2.1.289 with `--model opus --effort max` against one local OpenAI-compatible gateway. The CLI reports `claude-opus-5-5`, but the relay served `deepseek-flash`; these are not Claude-model numbers.
+
+| Measure | Native Claude Code | Plugin, `full` |
+|---|---|---|
+| Content-correct answers | 3 / 24 (1 / 8 per repeat) | 24 / 24 (8 / 8 per repeat) |
+| Refusals | 21 / 24 | 0 / 24 |
+| Answers with a strict source citation | 0 / 24 | 4 / 24 |
+| Median turns per question | 14 | 1 |
+| Mean output tokens per question | 5,600 | 1,298 |
+| Evidence injected per prompt | 0 | 1,847 characters |
+| Total cost of the run | $3.26 | $1.11 |
+
+The only native success in every repeat was q3, the code-answerable control. The native arm refused q1, q2, q4, q5, q6, q7 and q8 in all three repeats. The plugin answered all of them, but strict citation is lower than content accuracy: answers often paraphrase the evidence instead of repeating the ref.
+
+An earlier single run measured native 2/8, `full` 8/8 in 29 turns, and the default `minimal` profile 8/8 in about 63 turns with 0 evidence injection, because the agent called `seamem_search` on demand. Treat those as pilot data; the 3-repeat table is more stable, and repeat-to-repeat variance is real.
+
+### Negative control: pelican
+
+A pelican-SVG prompt has no dependence on past sessions, so memory cannot improve it. Both arms drew an SVG. With the relevance gate, the hook injected 0 characters; the pre-gate copy injected 1,847 characters of unrelated history. Output-token counts are dominated by SVG length and are not a reliable measure of injection cost. The useful signal is the injected-character count: unrelated tasks get nothing. This measures generation, not memory.
+
+### Caveats
+
+- One model and one harness version. Do not compare across models.
+- The fixture is synthetic, short and authored with the questions in hand.
+- q3 is a code-answerable control, not a memory question.
+- q4 can be guessed from prior knowledge; q5's expected filenames exist in the workspace; q8's expected answer is a loose "4" substring. The refusal gate and a manual audit of all 48 answers were used to reject false positives.
+- q5 may have been answerable by reading the fixture files in some exploratory runs, although the native arm refused it in the clean run.
+- The clean run disabled Bash for both arms; earlier exploratory runs let the native arm use Bash.
+- The `minimal` and `full` single-run figures are pilot data, not repeated runs.
+- No significance test was run and the sample is small.
+
+## 3. What changes after installing the plugin
+
+Install enables the current project at the `minimal` profile. Other projects stay inert: hooks return `{}` and create no state directory until SeaMem is installed or enabled there.
+
+| Profile | SessionStart card | Per-prompt | Stop ingest | PreCompact anchor |
+|---|---|---|---|---|
+| `off` | no | no | no | no |
+| `minimal` (default) | no | pointer only | yes | no |
+| `standard` | yes | no | yes | yes |
+| `full` | yes | evidence | yes | yes |
+
+At `minimal`, the Stop hook ingests the session and a short pointer (about 58 tokens, 298 characters) appears only when the prompt looks like a question about past work or carries a lexical cue into the stored Owners. The pointer contains no transcript text and is not evidence injection. The agent pulls evidence with `seamem_search` when it decides the question needs history. Unrelated tasks get nothing.
+
+At `full`, the SessionStart card and per-prompt evidence are injected. Expect fewer turns and more input tokens than `minimal`. The relevance gate still suppresses injection when the prompt has neither a cue nor memory intent.
+
+Concrete before and after:
+
+- q1, "why did we replace redis with sqlite": native refused with "no record, I won't invent one"; the plugin answered with the three reasons.
+- q6, "why not asyncio": in the earlier single run native exhausted 11 turns; with the sharpened pointer the default `minimal` profile answered in 5 turns after calling `seamem_search`; with `full` evidence injection the same question was answered in 1 turn in the clean run.
+
+Reversibility is part of the design. `seamem-plugin uninstall <harness>` removes only ledger-recorded items and keeps backups. Tests assert the Codex config returns to its original bytes, the Claude Code skill symlink is removed, and `AGENTS.md` is never written. There are no writes to `settings.json`, `CLAUDE.md`, `MEMORY.md` or `enabledPlugins`.
+
+The plugin is not a summarizer. It returns original text with `session=... ref=...` provenance, and it returns nothing when the memory is irrelevant. It does not invent a memory, and the deep path returns the Planner's evidence packet rather than a generated answer.
+
+## 4. How do I use it
+
+### Requirements
+
+- Python 3.12 and `uv` on `PATH`, plus `git` for the remote one-liner.
+- macOS or Linux. Windows is not supported yet: the launchers are POSIX shell.
+- The first run downloads the engine dependencies and the `o200k` tokenizer. The fast path is local after that. Deep recall and the proxy are opt-in and need an OpenAI-compatible endpoint.
+
+### One command per harness
+
+Run the command from the project SeaMem should remember. The published repository is `StaryMu/Seamem-Plugin`; forks should replace it in the manifests and `plugin/get.sh`.
+
+```bash
+# without a checkout: fetch into ~/.seamem/src, then install
+curl -fsSL https://raw.githubusercontent.com/StaryMu/Seamem-Plugin/main/plugin/get.sh | sh -s -- claude-code
+
+# from a checkout
+plugin/install.sh claude-code        # or: plugin/bin/seamem-plugin install claude-code
+plugin/bin/seamem-plugin install codex
+plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
+```
+
+`seamem-plugin` below is shorthand for `plugin/bin/seamem-plugin` in a checkout. The installer does not add a global command to `PATH`.
+
+| Harness | What the command writes |
+|---|---|
+| `claude-code` | a recorded, reversible `~/.claude/skills/seamem` symlink; project enabled |
+| `codex` | a managed `[mcp_servers.seamem]` block in `~/.codex/config.toml` after a backup; project enabled |
+| `deepseek` | a managed `base_url` entry (or TOML block) in the config named by `--config`, after a backup; project enabled |
+
+Restart the harness afterwards. For Codex there is no Stop hook, so ingest explicitly with `seamem-plugin ingest --path <session>.jsonl --harness codex`, then `seamem-plugin build --session <session-id>`.
+
+### Tools and lifecycle
+
+| Tool | Purpose |
+|---|---|
+| `seamem_search` | Fast structure-backed recall; original passages plus a JSON trace. 0 model calls. |
+| `seamem_recall_deep` | Opt-in Planner deep recall over a configured endpoint; returns evidence and refs, or `deep_recall_unavailable`. |
+| `seamem_remember` | Store a durable note after credential redaction in the project's evidence store. |
+| `seamem_stats` | Session, record, note, shard and size counts. |
+
+`seamem-plugin doctor` checks the install. `seamem-plugin uninstall <harness>` is the one-command undo. `seamem-plugin install <harness> --dry-run` prints the exact plan and writes nothing.
+
+Deep recall is configured only through `SEAMEM_DEEP_BASE_URL`, `SEAMEM_DEEP_API_KEY` and `SEAMEM_DEEP_MODEL`, with optional budget flags (`--budget-calls`, `--budget-usd`). It has been tested with a fake backend only. Without an endpoint it returns an explicit error, never a fabricated answer.
+
+### Privacy
+
+Transcripts, the index and shards live under `~/.seamem` (override with `SEAMEM_HOME`). Secrets are replaced with `<redacted>` before storage. There is no telemetry, no account, and no network in the fast path. Deep recall and the proxy send stored transcript text to the endpoint you configure, and only while you run them. See [plugin/docs/PRIVACY.md](../plugin/docs/PRIVACY.md).
+
+### Five-minute tour
+
+- `plugin/` is what ships: `src/seamem_plugin/` (hooks, MCP, recall, installer), `hooks/hooks.json`, `.mcp.json`, `bin/`, `install.sh`, `get.sh` and `tests/`.
+- `engine/` is the paper engine. The MemoryAgentBench construction and query scripts live on the `paper-code` branch.
+- `plugin/evals/memory-recall/` is the fixture, the A/B runner and the scorer.
+- `docs/` contains this page and [PAPERS.md](PAPERS.md).
+
+Read next: [plugin/README.md](../plugin/README.md) for the full surface, [plugin/INTEGRATION.md](../plugin/INTEGRATION.md) for the design contract, and [plugin/evals/memory-recall/README.md](../plugin/evals/memory-recall/README.md) for the fixture and its limits.

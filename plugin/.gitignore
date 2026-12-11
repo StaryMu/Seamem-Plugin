@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.token-cache/
+work/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.cache/
+evals/**/results/
+evals/**/answers.jsonl
+.DS_Store

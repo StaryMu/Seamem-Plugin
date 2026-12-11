@@ -1,0 +1,37 @@
+"""Frozen functions executed by name; see load_functions in seamem.py."""
+
+def definitions(path, names):
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    nodes = [n for n in tree.body if
+             isinstance(n, ast.FunctionDef) and n.name in names or
+             isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in n.targets)]
+    scope = dict(json=json, re=re)
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), scope)
+    return scope
+
+
+def sources():
+    for path, digest in EXPECTED.items():
+        assert sha(path) == digest, f'Source changed: {path}'
+    spec = importlib.util.spec_from_file_location('official_mab_scorer', NATIVE)
+    native = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(native)
+    # Only a path/UTF-8 portability adapter. The official scorer is unmodified.
+    def mapped_open(path, *args, **kwargs):
+        if str(path).replace('\\', '/') == './processed_data/Recsys_Redial/entity2id.json':
+            path = MAPPING
+            kwargs.setdefault('encoding', 'utf-8')
+        return builtins.open(path, *args, **kwargs)
+    native.open = mapped_open
+    long_path = SOURCE / 'llm_based_eval/longmem_qa_evaluate.py'
+    summary_path = SOURCE / 'llm_based_eval/summarization_evaluate.py'
+    long = definitions(long_path, {'get_anscheck_prompt'})
+    summary = definitions(summary_path, {'fluency_prompt_book', 'recall_prompt_book',
+                                        'precision_prompt_book', 'parse_json'})
+    # Compile the actual upstream label and F1 assignments, not reimplementations.
+    label = [n for n in ast.walk(ast.parse(long_path.read_text(encoding='utf-8')))
+             if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'label' for t in n.targets)]
+    formula = [n for n in ast.walk(ast.parse(summary_path.read_text(encoding='utf-8')))
+               if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in {'rec', 'prec', 'f1'} for t in n.targets)]
+    assert len(label) == 1 and len(formula) == 3
+    return native, long, summary, compile(ast.Module(body=label, type_ignores=[]), str(long_path), 'exec'), compile(ast.Module(body=formula, type_ignores=[]), str(summary_path), 'exec')

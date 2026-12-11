@@ -1,0 +1,304 @@
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+# SeaMem for coding agents
+
+Long-term memory for Claude Code, Codex and MCP-capable harnesses. Past session
+transcripts are kept verbatim, organized into SeaMem **Owners**, and recalled as
+original text with provenance; nothing is summarized into a lossy memory.
+
+**v0.3 surface.** MCP tools are the default integration. One install command per
+harness enables SeaMem for the current project. Fast recall makes zero model
+calls and stays local. Opt-in deep recall runs the engine's real construction and
+Planner over a configured OpenAI-compatible endpoint, or returns an explicit
+error when no endpoint is configured. Deep recall has been exercised against a
+fake Chat Completions backend only; no live endpoint has been validated in this
+repository.
+
+**Platforms.** macOS and Linux. Windows is not supported yet: `bin/seamem-run`,
+`install.sh` and `get.sh` are POSIX shell launchers and the hooks invoke
+`seamem-run` directly.
+
+**New here?** Start with [docs/START-HERE.md](docs/START-HERE.md) for the
+project's origin, measured results, what changes after install, and how to use
+the plugin.
+
+## Quickstart: one command per harness
+
+Run one command from the project SeaMem should remember (choose your harness):
+
+```bash
+# without a checkout (fetches ~/.seamem/src, then installs)
+curl -fsSL https://raw.githubusercontent.com/StaryMu/Seamem-Plugin/main/plugin/get.sh | sh -s -- claude-code
+
+# from a checkout
+plugin/install.sh claude-code        # same as: plugin/bin/seamem-plugin install claude-code
+
+# the other harnesses
+plugin/bin/seamem-plugin install codex
+plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
+```
+
+Elsewhere in this README, `seamem-plugin` is shorthand for the checkout's
+`plugin/bin/seamem-plugin` (or `plugin/bin/seamem-run`). The installer does not
+add a global command to `PATH`.
+
+Each command is self-contained: on first run it provisions the plugin venv
+(engine dependencies and the o200k tokenizer; `uv` must be on PATH), writes the
+live integration (existing shared config files are backed up first), enables
+SeaMem for the current project, and prints changed/restart/undo hints. There is
+no separate bootstrap, enable or apply step.
+
+| Harness | What the command writes |
+|---|---|
+| `claude-code` | a recorded, reversible `~/.claude/skills/seamem` symlink; project enabled |
+| `codex` | a managed `[mcp_servers.seamem]` block in `~/.codex/config.toml` after backup; project enabled |
+| `deepseek` | a managed `base_url` entry (or TOML block) in the existing config named by `--config`, after backup; project enabled |
+
+Restart the harness afterwards. `seamem-plugin doctor` checks the result and
+`seamem-plugin uninstall <harness>` is the one-command undo.
+
+## MCP tools (default surface)
+
+The `seamem` server exposes four tools once the plugin is loaded:
+
+| Tool | Purpose |
+|---|---|
+| `seamem_search` | Fast structure-backed recall; original passages plus a JSON trace. |
+| `seamem_recall_deep` | Opt-in Planner deep recall over a configured endpoint; returns original evidence + refs, or `deep_recall_unavailable`. |
+| `seamem_remember` | Store a durable note after credential redaction in the project's evidence store. |
+| `seamem_stats` | Session, record, note, shard and size counts. |
+
+Tools read `~/.seamem` (override `SEAMEM_HOME`). `seamem_search`,
+`seamem_recall_deep` and `seamem_stats` read the project config without creating
+it; in a project that was never installed or enabled they return a "project not
+initialized" error. `seamem_remember` creates the project store on first use.
+
+## Hooks and profiles
+
+The installer enables the project it runs in. Other projects stay inert - every
+hook event is a silent no-op and no state directory is created there - until you
+install or enable SeaMem for them.
+
+Profiles (`SEAMEM_HOOK_PROFILE` overrides the stored `hook_profile`):
+
+| Profile | SessionStart card | UserPromptSubmit recall | Stop ingest | PreCompact anchor |
+|---|---|---|---|---|
+| `off` | - | - | - | - |
+| `minimal` (default) | - | pointer only | yes | - |
+| `standard` | yes | - | yes | yes |
+| `full` | yes | yes | yes | yes |
+
+Install enables the project at `minimal`: Stop ingest plus a short pointer
+(about 58 tokens; 298 characters) that appears only when the prompt looks like a
+question about past work or carries a lexical cue into the stored Owners. The
+pointer contains no transcript text and is not evidence injection; unrelated
+tasks get nothing. Retrieval is pull-based through the `seamem_*` MCP tools;
+raise the profile to `standard` (SessionStart card + PreCompact anchor) or
+`full` (per-prompt evidence recall) only if you want automatic injection.
+
+`SEAMEM_DISABLED_HOOKS=session-start,stop` subtracts individual events.
+
+**claude-mem coexistence.** When `claude-mem@thedotmack` is enabled for the
+project or user, `standard` loses its injection surfaces: no SessionStart card
+and no per-prompt injection, while Stop still ingests and PreCompact still
+anchors. Only `SEAMEM_HOOK_PROFILE=full` restores both. Other plugins
+(`ecc@ecc`, ...) do not trigger this degradation.
+
+## Claude Code
+
+`install claude-code` is the normal path: venv, recorded symlink, project enable,
+restart/undo hints (`/reload-plugins` also reloads). Manual alternatives:
+`/plugin marketplace add StaryMu/Seamem-Plugin` then `/plugin install seamem@seamem`,
+or `claude --plugin-dir <path>`.
+
+## Codex
+
+`seamem-plugin install codex` provisions the venv, writes one delimited
+`[mcp_servers.seamem]` block to `~/.codex/config.toml` after a timestamped
+backup, and enables the current project. Restart Codex. `AGENTS.md` is never
+written or edited. Codex has no stop hook, so ingest explicitly with
+`seamem-plugin ingest --path <session>.jsonl --harness codex`, then
+`seamem-plugin build --session <session-id>`. This path has been validated only
+against a temporary `CODEX_HOME`; the real Codex runtime was not exercised here.
+
+## DeepSeek Harness
+
+The official DeepSeek harness is not installed on this machine; the adapter is
+direction-based and validated against a synthetic OpenAI-compatible harness.
+`seamem-plugin install deepseek --config PATH` provisions the venv, sets the
+managed `base_url` entry (JSON key or TOML block) in that existing config after
+a backup, and enables the current project. Without `--config` it only writes
+the sandbox snippet (still provisions and enables). Then run the local proxy:
+
+```bash
+seamem-plugin proxy --upstream https://api.example.com/v1/chat/completions --port 8765
+```
+
+`--upstream` may be a bare origin, a URL ending in `/v1`, or a full
+chat-completions endpoint. The first two are completed to
+`.../v1/chat/completions`; a full endpoint is kept as given.
+
+The proxy binds `127.0.0.1` only, injects one
+`<seamem-memory ... trust="data-only">` block into the last user message, and
+streams the upstream response through unchanged. `X-Seamem-Bypass: 1` forwards
+a request untouched. `SEAMEM_PROXY_INGEST=1` optionally records redacted
+request/response pairs as ingest input; `Authorization` headers are never
+logged.
+
+## Advanced / opt-out
+
+Optional inspection and opt-out tools. None is required after a normal install.
+
+```
+seamem-plugin install <harness> --dry-run       # print the exact plan, write nothing
+seamem-plugin install <harness> --no-apply      # sandbox output only; no live change
+seamem-plugin install <harness> --apply         # back-compat alias; live is default
+seamem-plugin install codex --print-agents-snippet
+seamem-plugin bootstrap                         # venv + engine deps + tokenizer
+seamem-plugin enable | disable --project DIR [--dry-run]
+seamem-plugin install <harness> --dest DIR --project DIR
+```
+
+`enable`/`disable` change the per-project opt-in without deleting data. `--dest`
+names the sandbox target used by `--no-apply`; `--project` names the project to
+enable (default: cwd). `--dry-run` also works on `uninstall`.
+
+## Lifecycle
+
+`~/.seamem/install-state.json` records every managed path, backup, harness and
+version. `uninstall <harness>` removes only recorded items and keeps backups;
+`--purge-state` removes the state home (guarded). `doctor` checks manifests, venv,
+tokenizer, state, shards, hooks, co-installed plugins, project opt-in and the ledger.
+
+## Evals
+
+A reproducible native-vs-plugin memory test lives in
+[plugin/evals/memory-recall/README.md](plugin/evals/memory-recall/README.md).
+
+## How recall works
+
+1. A session becomes one shard: `SourceEvidence` -> 0-call ingest -> `Snapshot`
+   -> `structure_owners.build()` -> `structure.json`.
+2. A query ranks Owner nodes (BM25 + recency + kind); with no usable cue the
+   budget is shared across Owners.
+3. Units are emitted unchanged with `session=… ref=…`, wrapped in
+   `<seamem-memory>`; structural tags inside evidence are escaped, so recalled
+   text stays data, never instructions.
+
+## Fidelity: fast path vs deep path
+
+SeaMem is a paper implementation; this plugin exposes two honest levels.
+
+| Component | Fast path (`seamem_search`, hooks) | Deep path (`seamem-plugin deep`, `seamem_recall_deep`) |
+|---|---|---|
+| Source evidence | one `SourceEvidence` per session | same, one per stored session |
+| Construction | 0-call `FusionMemory.ingest` with no claims | real `FusionMemory.ingest`: observation windows to exact claims, relation proposals, Families |
+| Structure | `structure_owners.build()` | same |
+| Generated descriptions | none | `runner.descriptions` equivalent: chronological window gists, root merge, field/position group descriptions, source-bound validation |
+| Query | BM25 over Owner nodes plus recency/kind | `FusionMemory.query`: Planner loop with locate/collect/expand/proof/synthesis tools and exact reads |
+| Model calls | 0 | capped at 40 per question; construction is separate and capped by `--max-construction-calls` |
+| Planner rounds | n/a | hard cap 12 |
+| Input tokens | n/a | 272k per request |
+| Output | original units | `QueryPacket.evidence` as original text + refs |
+| USD | 0 | optional hard ceiling (`--budget-usd` plus real prices) |
+
+Deep command:
+
+```bash
+export SEAMEM_DEEP_BASE_URL=https://api.example.com/v1
+export SEAMEM_DEEP_API_KEY=...
+export SEAMEM_DEEP_MODEL=...
+# optional hard USD ceiling: prices are USD per million tokens
+export SEAMEM_DEEP_PRICE_INPUT=... SEAMEM_DEEP_PRICE_OUTPUT=...
+
+seamem-plugin deep --query "why did we replace redis with sqlite?" \
+  --project . --budget-calls 40 --budget-usd 0.50 --json
+```
+
+`SEAMEM_DEEP_BASE_URL` is different from the proxy upstream: it may be an API
+root such as `https://api.example.com/v1`; the deep backend appends
+`/chat/completions` when the URL does not already end with it.
+
+Deep recall is implemented, but validation is limited: the tests drive it with a
+fake Chat Completions backend, and no live endpoint has been run in CI. Treat the
+first live endpoint run as unverified.
+
+Other endpoint knobs: `SEAMEM_DEEP_BUDGET_USD`, `SEAMEM_DEEP_TIMEOUT`,
+`SEAMEM_DEEP_INPUT_TOKENS`, `SEAMEM_DEEP_OMIT`, `SEAMEM_DEEP_RENAME`,
+`SEAMEM_DEEP_PARAMETERS` and `SEAMEM_DEEP_FUSION_CONFIG` (JSON FusionConfig
+overrides; the 12-round and ingest caps cannot be raised).
+
+Deep state (snapshot, structure, descriptions and `usage.jsonl`) lives under
+`$SEAMEM_HOME/projects/<project_id>/deep/<memory_key>/`. The first question
+constructs; later questions restore the persisted snapshot. The engine's
+`transport.within` refuses absolute paths outside its bundle, so the plugin keeps
+its own state rather than writing into the engine checkout.
+
+Still missing from the deep path, stated plainly:
+
+- It returns the Planner's evidence packet, not a synthesized answer: the Reader
+  (`FusionMemory.answer`) and answer verification are not exposed.
+- The description-conditioned `survey`/`group_bootstrap`/`catalog_delivery`
+  attach from `runner.attach` is not applied; descriptions are constructed and
+  persisted, but the base Planner reads exact units.
+- Memory reuse is per source set: any new stored record changes the memory key
+  and triggers a fresh construction.
+- Paper-specific `FusionConfig` flags (for example progressive control or query
+  contract bindings) stay at the engine defaults; override them with
+  `SEAMEM_DEEP_FUSION_CONFIG` when a reference descriptor enables them.
+- The upstream transport ledger/retry/accounting SQLite and judge/scoring layers
+  are replaced by the plugin's simpler usage ledger.
+
+## Privacy and limits
+
+- Local only: transcripts, index and shards live under `~/.seamem`; no telemetry,
+  no account, no network in the fast path. Secrets are replaced with `<redacted>`
+  before storage. See [docs/PRIVACY.md](plugin/docs/PRIVACY.md).
+- `forget` deletes one session and its records; already-built shards remain on
+  disk until removed (a build does not garbage-collect them).
+- Deep recall is opt-in and configured only through `SEAMEM_DEEP_*`. Without an
+  endpoint `seamem_recall_deep` returns an explicit error, never a fabricated
+  Planner answer. When configured it sends stored transcript text to that
+  endpoint and returns original evidence, not a generated answer.
+- No writes to `settings.json`, `AGENTS.md`, `CLAUDE.md`, `MEMORY.md` or
+  `enabledPlugins`. The only Claude Code path written is the recorded, reversible
+  `~/.claude/skills/seamem` symlink; Codex/DeepSeek changes are backed-up blocks.
+
+See [INTEGRATION.md](plugin/INTEGRATION.md) (design contract) and [SPEC.md](plugin/SPEC.md) (interfaces).
+
+## Contributors
+
+Zian Zhao, Mingxing Mu, Lu Mi (paper authors); Nemon336 (contributor).
+
+## Paper
+
+The plugin accompanies **SeaMem: Structured Evidence Access for Long-Term Agent
+Memory** by Zian Zhao, Mingxing Mu and Lu Mi
+([arXiv:2612.13756](https://arxiv.org/abs/2612.13756)). `main` keeps the engine the
+plugin needs; the full paper reproduction pipeline (MemoryAgentBench configs,
+membership, runner, scoring) is preserved on the
+[`paper-code`](https://github.com/StaryMu/Seamem-Plugin/tree/paper-code) branch.
+
+```bibtex
+@article{zhao2026seamem,
+  title   = {SeaMem: Structured Evidence Access for Long-Term Agent Memory},
+  author  = {Zhao, Zian and Mu, Mingxing and Mi, Lu},
+  journal = {arXiv preprint arXiv:2612.13756},
+  year    = {2026},
+  url     = {https://arxiv.org/abs/2612.13756}
+}
+```
+
+## Repository layout
+
+```text
+engine/      the paper engine, required by the plugin to build structure shards
+plugin/      the harness plugin (Claude Code, Codex, DeepSeek direction)
+docs/        newcomer guide and paper notes
+licenses/    third-party licenses
+```
+
+## License
+
+MIT; see [LICENSE](LICENSE). Vendored MemoryAgentBench files retain their MIT
+license (see [licenses/](licenses/)).

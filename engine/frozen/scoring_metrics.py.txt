@@ -1,0 +1,75 @@
+"""Frozen functions executed by name; see load_functions in seamem.py."""
+
+def offline_score(case, prediction):
+    data = case['metric_data']
+    scores, parsed = NATIVE.post_process({'output': prediction}, data['reference_answers'],
+                                         {'sub_dataset': case['setting']})
+    result = {**scores, 'native_postprocessing': parsed}
+    if case['stratum'].startswith('icl_'):
+        # The pinned task prompt requires ``label: x`` while its gold field is
+        # the bare ``x``.  Retain upstream strict exact match for audit, but use
+        # the upstream-recommended flexible adapter score as the primary metric.
+        match = re.fullmatch(r'\s*(?:(label|answer)\s*:\s*)?([^\s:]+)\s*', str(prediction), re.I)
+        label = match.group(2) if match else None
+        form = (match.group(1) or 'bare').lower() if match else 'invalid'
+        references = data['reference_answers']
+        if not isinstance(references, list):
+            references = [references]
+        correct = label is not None and label in {str(item).strip() for item in references}
+        result.update({
+            'upstream_strict_exact_match': bool(scores['exact_match']),
+            'adapted_label_exact_match': correct,
+            'icl_output_form': form,
+            'icl_prompt_format_compliant': form == 'label',
+            'exact_match': correct,
+        })
+    return result
+
+
+def judge_requests(case, prediction):
+    data = case['metric_data']
+    if case['primary_metric'] == 'judge_correct':
+        references = data['reference_answers']
+        gold = references[0] if isinstance(references, list) else references
+        prompt = LONG['get_anscheck_prompt'](data['question_type'], data['question'], gold, prediction,
+                                            abstention=str(data.get('qa_pair_id', '')).endswith('_abs'))
+        return [('longmem', {'messages': [{'role': 'user', 'content': prompt}]})]
+    if case['primary_metric'] == 'helmet_f1':
+        points = data['keypoints']
+        assert isinstance(points, list) and points and all(isinstance(p, str) for p in points)
+        gold = data['reference_answers'][0]
+        values = {'summary': prediction.strip(), 'text': prediction.strip(), 'expert_summary': gold,
+                  'keypoints': '\n'.join(f'{i+1}. {p}' for i, p in enumerate(points))}
+        return [(name, {'messages': [{'role': 'user', 'content': SUMMARY[name + '_prompt_book'].format(**values)}]})
+                for name in ('fluency', 'recall', 'precision')]
+    return []
+
+
+def parse_judge(kind, content):
+    if kind == 'longmem':
+        answer = content.strip().lower()
+        if answer not in ('yes', 'no'):
+            raise ValueError('invalid_longmem_judge_label')
+        return {'correct': answer == 'yes'}
+    start, end = content.find('{'), content.rfind('}')
+    value = json.loads(content[start:end+1])
+    fields = {'fluency': ('fluency',), 'recall': ('recall',), 'precision': ('precision', 'sentence_count')}[kind]
+    if any(type(value.get(k)) not in (int, float) or value[k] < 0 for k in fields):
+        raise ValueError('invalid_summary_judge_fields')
+    return value
+
+
+def finalize(case, scores, judged):
+    metric = case['primary_metric']
+    if metric == 'judge_correct':
+        scores[metric] = float(next(iter(judged.values()))['correct'])
+    elif metric == 'helmet_f1':
+        f, r, p = judged['fluency'], judged['recall'], judged['precision']
+        total = len(case['metric_data']['keypoints'])
+        if f['fluency'] > 1 or r['recall'] > total or p['precision'] > p['sentence_count']:
+            raise ValueError('summary_judge_out_of_range')
+        rec = r['recall'] / total
+        prec = p['precision'] / p['sentence_count'] if p['sentence_count'] else 0
+        scores[metric] = f['fluency'] * 2 * rec * prec / (rec + prec) if rec + prec else 0
+    scores['primary_score'] = float(scores[metric])
+    return scores

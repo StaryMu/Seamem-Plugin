@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "seamem-plugin"
+version = "0.3.0"
+description = "Evidence-first long-term memory for coding agents: past session transcripts recalled as original text with provenance."
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "SeaMem contributors" }]
+keywords = ["memory", "long-term-memory", "transcripts", "mcp", "claude-code", "codex"]
+dependencies = []
+
+[project.optional-dependencies]
+engine = [
+    "tiktoken==0.13.0",
+    "numpy==2.5.0",
+    "scipy==1.18.0",
+    "scikit-learn==1.9.0",
+    "threadpoolctl==3.6.0",
+]
+
+[project.scripts]
+seamem-plugin = "seamem_plugin.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["seamem_plugin*"]

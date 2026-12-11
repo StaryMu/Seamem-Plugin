@@ -1,0 +1,8 @@
+{"id": "q1", "kind": "decision", "question": "为什么把缓存从 redis 换成 sqlite？", "expect": ["运维", "事务", "sqlite"], "ref": "fixture-cache:s1-a1"}
+{"id": "q2", "kind": "decision", "question": "缓存改成 sqlite 后，并发读写是怎么解决的？", "expect": ["WAL", "单写多读"], "ref": "fixture-cache:s1-a2"}
+{"id": "q3", "kind": "why", "question": "昨晚日报时间为什么差 8 小时？", "expect": ["utcnow", "时区"], "ref": "fixture-timezone:s2-a1", "derivable": true}
+{"id": "q4", "kind": "where", "question": "时区问题最后用什么 API 修的？", "expect": ["astimezone"], "ref": "fixture-timezone:s2-a1"}
+{"id": "q5", "kind": "where", "question": "时区修复改了哪些文件？", "expect": ["src/report.py", "tests/test_report.py"], "ref": "fixture-timezone:s2-a2"}
+{"id": "q6", "kind": "rejected", "question": "为什么没有把导出任务改成 asyncio？", "expect": ["量很小|量太小|数据量小", "事件循环|async"], "ref": "fixture-export:s3-a1"}
+{"id": "q7", "kind": "condition", "question": "什么条件下再评估 asyncio？", "expect": ["5 万行"], "ref": "fixture-export:s3-a1"}
+{"id": "q8", "kind": "number", "question": "导出任务当前的并发度是多少？", "expect": ["4|四"], "ref": "fixture-export:s3-a1"}

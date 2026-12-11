@@ -1,0 +1,115 @@
+name: plugin-ci
+
+# Supported platforms: Ubuntu and macOS.
+#
+# Windows is not supported: plugin/bin/seamem-run, plugin/install.sh and
+# plugin/get.sh are POSIX sh launchers, and hooks invoke seamem-run directly.
+# Add a Windows job only together with a cross-platform launcher.
+
+on:
+  push:
+    paths: ['plugin/**', '.claude-plugin/**', '.github/workflows/plugin-ci.yml']
+  pull_request:
+    paths: ['plugin/**', '.claude-plugin/**', '.github/workflows/plugin-ci.yml']
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ['3.12']
+    env:
+      SEAMEM_HOME: ${{ github.workspace }}/.seamem-ci
+      SEAMEM_ENGINE_ROOT: ${{ github.workspace }}
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install pinned engine dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r plugin/requirements.txt
+      - name: Seed o200k tokenizer
+        run: |
+          export TIKTOKEN_CACHE_DIR="$PWD/plugin/.cache/tiktoken"
+          mkdir -p "$TIKTOKEN_CACHE_DIR"
+          python -c "import tiktoken; tiktoken.get_encoding('o200k_base')"
+      - name: Compile all plugin sources
+        run: |
+          python -m compileall -q plugin
+          python -m py_compile plugin/bin/seamem-plugin
+      - name: Manifest JSON and v0.2 manifest contract
+        run: |
+          python - <<'PY'
+          import json
+          import pathlib
+
+          root = pathlib.Path('.')
+          for rel in ('plugin/.claude-plugin/plugin.json', 'plugin/.mcp.json',
+                      'plugin/hooks/hooks.json', '.claude-plugin/marketplace.json'):
+              payload = json.loads((root / rel).read_text(encoding='utf-8'))
+              assert isinstance(payload, dict), f'{rel}: expected a JSON object'
+              print(f'ok: {rel}')
+
+          plugin = json.loads((root / 'plugin/.claude-plugin/plugin.json').read_text())
+          assert 'hooks' not in plugin, 'hooks must be convention-discovered'
+          assert 'mcpServers' not in plugin, 'MCP must be convention-discovered'
+
+          groups = json.loads((root / 'plugin/hooks/hooks.json').read_text())['hooks']
+          for event, entries in groups.items():
+              for entry in entries:
+                  assert entry.get('id'), f'{event}: hook group missing id'
+                  assert entry.get('hooks'), f'{event}: hook group missing hooks'
+                  for hook in entry['hooks']:
+                      assert '${CLAUDE_PLUGIN_ROOT}/bin/seamem-run' in hook['command'], event
+          assert (root / 'plugin/bin/seamem-run').is_file(), 'hook launcher is missing'
+
+          mcp = json.loads((root / 'plugin/.mcp.json').read_text())['mcpServers']['seamem']
+          assert mcp['command'].endswith('/bin/seamem-run'), mcp
+
+          version = plugin['version']
+          marketplace = json.loads((root / '.claude-plugin/marketplace.json').read_text())
+          assert marketplace['plugins'][0]['version'] == version, 'marketplace version drift'
+          pyproject = (root / 'plugin/pyproject.toml').read_text(encoding='utf-8')
+          assert f'version = "{version}"' in pyproject, 'pyproject version drift'
+          package = (root / 'plugin/src/seamem_plugin/__init__.py').read_text(encoding='utf-8')
+          assert f"__version__ = '{version}'" in package, 'package version drift'
+          print(f'manifest contract ok (version {version})')
+          PY
+      - name: Unit tests (engine integration must run, not skip)
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOG="${RUNNER_TEMP:-/tmp}/seamem-unittest.log"
+          python -m unittest discover -s plugin/tests -v 2>&1 | tee "$LOG"
+          python - "$LOG" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          log = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8', errors='replace')
+          # A skip is acceptable only for an explicit missing-dependency signal.
+          for marker in ('engine unavailable', 'engine dependencies missing'):
+              if marker in log:
+                  sys.exit(f'engine test skipped ({marker}) although pinned deps were installed')
+          match = re.search(r'^test_pipeline .*?\.\.\. (.*)$', log, re.MULTILINE)
+          if match is None:
+              sys.exit('test_integration.IntegrationTests.test_pipeline did not run')
+          if match.group(1).startswith('skipped'):
+              sys.exit('engine integration was skipped: ' + match.group(1))
+          print('engine integration ran')
+          PY
+      - name: Claude plugin validation
+        shell: bash
+        run: |
+          if command -v claude >/dev/null 2>&1; then
+            claude plugin validate ./plugin --strict
+            claude plugin validate ./.claude-plugin/marketplace.json --strict
+          else
+            echo "::warning::claude CLI not found; install @anthropic-ai/claude-code to enforce manifest validation"
+          fi

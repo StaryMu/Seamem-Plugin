@@ -1,0 +1,13 @@
+{
+  "name": "seamem",
+  "description": "Evidence-first long-term memory for coding agents, from the SeaMem project.",
+  "owner": { "name": "SeaMem contributors" },
+  "plugins": [
+    {
+      "name": "seamem",
+      "source": "./plugin",
+      "description": "Recall past session transcripts as original text with provenance. Zero model calls in the fast path; structured Owner reads over SeaMem snapshots.",
+      "version": "0.3.0"
+    }
+  ]
+}

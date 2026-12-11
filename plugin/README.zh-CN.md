@@ -1,0 +1,180 @@
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+# 面向编码智能体的 SeaMem
+
+为 Claude Code、Codex 和具备 MCP 能力的 harness 提供长期记忆。历史会话记录按原文保留，组织成 SeaMem **Owner**，并按原文带出处召回；不会把任何内容摘要成有损记忆。
+
+**v0.3 对外接口。** MCP 工具是默认集成方式。每个 harness 一条安装命令，为当前项目启用 SeaMem。快速召回不调用任何模型，完全在本地完成。可选的深度召回在配置好的 OpenAI 兼容 endpoint 上运行引擎真实的构建流程和 Planner，未配置 endpoint 时返回明确错误。深度召回只在模拟的 Chat Completions 后端上验证过；本仓库没有验证过任何真实 endpoint。
+
+**平台。** macOS 和 Linux。暂不支持 Windows：`bin/seamem-run`、`install.sh` 和 `get.sh` 都是 POSIX shell 启动器，hooks 直接调用 `seamem-run`。
+
+**第一次来？** 先看 [docs/START-HERE.md](../docs/START-HERE.md)：项目由来、实测结果、安装后会有什么变化，以及插件的用法。
+
+## 快速开始：每个 harness 一条命令
+
+在希望 SeaMem 记住的项目中执行一条命令（按需选择 harness）：
+
+```bash
+# without a checkout (fetches ~/.seamem/src, then installs)
+curl -fsSL https://raw.githubusercontent.com/StaryMu/Seamem-Plugin/main/plugin/get.sh | sh -s -- claude-code
+
+# from a checkout
+plugin/install.sh claude-code        # same as: plugin/bin/seamem-plugin install claude-code
+
+# the other harnesses
+plugin/bin/seamem-plugin install codex
+plugin/bin/seamem-plugin install deepseek --config /path/to/harness-config.json
+```
+
+本 README 其余部分中，`seamem-plugin` 是 checkout 内 `plugin/bin/seamem-plugin`（或 `plugin/bin/seamem-run`）的简称。安装器不会往 `PATH` 中添加全局命令。
+
+每条命令自成一体：首次运行准备插件 venv（引擎依赖和 o200k 分词器；`uv` 必须在 PATH 上），写入实际生效的集成（已有的共享配置文件会先备份），为当前项目启用 SeaMem，并打印变更、重启与撤销提示。没有单独的 bootstrap、enable 或 apply 步骤。
+
+| Harness | 命令写入的内容 |
+|---|---|
+| `claude-code` | 一条有记录、可撤销的 `~/.claude/skills/seamem` 符号链接；项目已启用 |
+| `codex` | 备份后在 `~/.codex/config.toml` 中写入受管理的 `[mcp_servers.seamem]` 块；项目已启用 |
+| `deepseek` | 备份后在 `--config` 指定的现有配置中写入受管理的 `base_url` 条目（或 TOML 块）；项目已启用 |
+
+之后重启 harness。`seamem-plugin doctor` 检查结果，`seamem-plugin uninstall <harness>` 是一条命令撤销。
+
+## MCP 工具（默认接口面）
+
+插件加载后，`seamem` 服务器提供四个工具：
+
+| 工具 | 用途 |
+|---|---|
+| `seamem_search` | 快速的结构化召回；返回原始段落加一份 JSON trace。 |
+| `seamem_recall_deep` | 可选的 Planner 深度召回，在配置好的 endpoint 上运行；返回原始证据 + refs，或 `deep_recall_unavailable`。 |
+| `seamem_remember` | 在凭据脱敏后，把一条持久笔记存入项目的证据库。 |
+| `seamem_stats` | 会话、记录、笔记、分片和大小计数。 |
+
+工具读取 `~/.seamem`（可用 `SEAMEM_HOME` 覆盖）。`seamem_search`、`seamem_recall_deep` 和 `seamem_stats` 只读取项目配置，不会创建它；在从未安装或启用 SeaMem 的项目中，它们返回 "project not initialized" 错误。`seamem_remember` 在首次使用时创建项目库。
+
+## Hooks 与 profile
+
+安装器只启用它运行时所在的项目。其他项目保持静默——每个 hook 事件都是静默 no-op，也不会在那里创建状态目录——直到你为它们安装或启用 SeaMem。
+
+Profile（`SEAMEM_HOOK_PROFILE` 覆盖已存储的 `hook_profile`）：
+
+| Profile | SessionStart 卡片 | UserPromptSubmit 召回 | Stop 摄入 | PreCompact 锚点 |
+|---|---|---|---|---|
+| `off` | - | - | - | - |
+| `minimal`（默认） | - | 仅指针 | 是 | - |
+| `standard` | 是 | - | 是 | 是 |
+| `full` | 是 | 是 | 是 | 是 |
+
+安装以 `minimal` 启用项目：Stop 摄入，加一个短指针（约 58 token；298 个字符），仅在 prompt 看起来像在问过去的工作、或带有进入已存 Owner 的词法线索时出现。指针不包含任何会话文本，也不是证据注入；无关任务什么也得不到。检索是通过 `seamem_*` MCP 工具的 pull 模式；只有想要自动注入时，才把 profile 提到 `standard`（SessionStart 卡片 + PreCompact 锚点）或 `full`（逐 prompt 证据召回）。
+
+`SEAMEM_DISABLED_HOOKS=session-start,stop` 可以按事件做减法。
+
+**与 claude-mem 共存。** 当项目或用户启用了 `claude-mem@thedotmack` 时，`standard` 会失去其注入面：没有 SessionStart 卡片，也没有逐 prompt 注入，而 Stop 仍会摄入、PreCompact 仍会锚定。只有 `SEAMEM_HOOK_PROFILE=full` 能同时恢复两者。其他插件（`ecc@ecc` 等）不会触发这一降级。
+
+## Claude Code
+
+`install claude-code` 是常规路径：venv、有记录的符号链接、项目启用，以及重启/撤销提示（`/reload-plugins` 也会重新加载）。手动替代方案：`/plugin marketplace add StaryMu/Seamem-Plugin`，然后 `/plugin install seamem@seamem`，或 `claude --plugin-dir <path>`。
+
+## Codex
+
+`seamem-plugin install codex` 准备 venv，在带时间戳的备份之后向 `~/.codex/config.toml` 写入一个带定界符的 `[mcp_servers.seamem]` 块，并启用当前项目。重启 Codex。`AGENTS.md` 从不写入或编辑。Codex 没有 stop hook，因此需要显式摄入：`seamem-plugin ingest --path <session>.jsonl --harness codex`，然后 `seamem-plugin build --session <session-id>`。这条路径只在临时的 `CODEX_HOME` 上验证过；本机没有运行过真实的 Codex 运行时。
+
+## DeepSeek Harness
+
+本机未安装官方 DeepSeek harness；该适配器是按接口说明编写的，并针对一个合成的 OpenAI 兼容 harness 做过验证。`seamem-plugin install deepseek --config PATH` 准备 venv，在备份后于指定的现有配置中设置受管理的 `base_url` 条目（JSON 键或 TOML 块），并启用当前项目。不带 `--config` 时，它只写 sandbox 片段（仍会准备 venv 并启用项目）。然后运行本地代理：
+
+```bash
+seamem-plugin proxy --upstream https://api.example.com/v1/chat/completions --port 8765
+```
+
+`--upstream` 可以是仅含 origin 的地址、以 `/v1` 结尾的 URL，或完整的 chat-completions endpoint。前两种会补全为 `.../v1/chat/completions`；完整 endpoint 按原样保留。
+
+代理只绑定 `127.0.0.1`，向最后一条 user 消息注入一个 `<seamem-memory ... trust="data-only">` 块，并把上游响应原样流式转发。`X-Seamem-Bypass: 1` 会原样透传请求。`SEAMEM_PROXY_INGEST=1` 可选地把脱敏后的请求/响应对记录为摄入输入；`Authorization` 头从不记录。
+
+## 高级用法 / 停用
+
+可选的检查与停用工具。正常安装后都不是必需步骤。
+
+```
+seamem-plugin install <harness> --dry-run       # print the exact plan, write nothing
+seamem-plugin install <harness> --no-apply      # sandbox output only; no live change
+seamem-plugin install <harness> --apply         # back-compat alias; live is default
+seamem-plugin install codex --print-agents-snippet
+seamem-plugin bootstrap                         # venv + engine deps + tokenizer
+seamem-plugin enable | disable --project DIR [--dry-run]
+seamem-plugin install <harness> --dest DIR --project DIR
+```
+
+`enable`/`disable` 改变按项目的 opt-in，不删除数据。`--dest` 指定 `--no-apply` 使用的 sandbox 目标；`--project` 指定要启用的项目（默认：cwd）。`--dry-run` 对 `uninstall` 同样有效。
+
+## 生命周期
+
+`~/.seamem/install-state.json` 记录每一条受管理路径、备份、harness 和版本。`uninstall <harness>` 只删除有记录的项目，并保留备份；`--purge-state` 删除状态主目录（有保护）。`doctor` 检查 manifest、venv、分词器、状态、分片、hooks、共同安装的插件、项目 opt-in 和账本。
+
+## 评测
+
+一个可复现的原生 vs 插件记忆测试位于 [evals/memory-recall/README.md](evals/memory-recall/README.md)。
+
+## 召回如何工作
+
+1. 一次会话成为一个分片：`SourceEvidence` -> 0 次调用摄入 -> `Snapshot` -> `structure_owners.build()` -> `structure.json`。
+2. 查询对 Owner 节点排序（BM25 + 时效 + 类型）；没有可用线索时，预算在各 Owner 间分摊。
+3. 单元原样输出，带 `session=… ref=…`，包在 `<seamem-memory>` 中；证据内部的结构标签会被转义，因此召回文本始终是数据，而不是指令。
+
+## 保真度：快速路径 vs 深度路径
+
+SeaMem 是论文实现；本插件如实提供两个层级。
+
+| 组件 | 快速路径（`seamem_search`、hooks） | 深度路径（`seamem-plugin deep`、`seamem_recall_deep`） |
+|---|---|---|
+| 源证据 | 每个会话一条 `SourceEvidence` | 相同，每个已存储会话一条 |
+| 构建 | 0 次调用 `FusionMemory.ingest`，不带 claims | 真实 `FusionMemory.ingest`：观察窗口到精确 claims、关系提议、Families |
+| 结构 | `structure_owners.build()` | 相同 |
+| 生成的描述 | 无 | 等价于 `runner.descriptions`：按时间窗口的 gist、根合并、字段/位置组描述、源绑定校验 |
+| 查询 | Owner 节点上的 BM25 加时效/类型 | `FusionMemory.query`：带 locate/collect/expand/proof/synthesis 工具和精确读取的 Planner 循环 |
+| 模型调用 | 0 | 每题上限 40 次；构建单独计算，由 `--max-construction-calls` 设上限 |
+| Planner 轮数 | 不适用 | 硬上限 12 |
+| 输入 tokens | 不适用 | 每次请求 272k |
+| 输出 | 原始单元 | `QueryPacket.evidence`，即原文 + refs |
+| USD | 0 | 可选硬上限（`--budget-usd` 加真实价格） |
+
+深度命令：
+
+```bash
+export SEAMEM_DEEP_BASE_URL=https://api.example.com/v1
+export SEAMEM_DEEP_API_KEY=...
+export SEAMEM_DEEP_MODEL=...
+# optional hard USD ceiling: prices are USD per million tokens
+export SEAMEM_DEEP_PRICE_INPUT=... SEAMEM_DEEP_PRICE_OUTPUT=...
+
+seamem-plugin deep --query "why did we replace redis with sqlite?" \
+  --project . --budget-calls 40 --budget-usd 0.50 --json
+```
+
+`SEAMEM_DEEP_BASE_URL` 与代理 upstream 不同：它可以是 API 根地址，例如 `https://api.example.com/v1`；当 URL 尚未以 `/chat/completions` 结尾时，深度后端会追加它。
+
+深度召回已实现，但验证有限：测试用模拟的 Chat Completions 后端驱动它，CI 中未运行过真实 endpoint。首次真实 endpoint 运行应视为未验证。
+
+其他 endpoint 开关：`SEAMEM_DEEP_BUDGET_USD`、`SEAMEM_DEEP_TIMEOUT`、`SEAMEM_DEEP_INPUT_TOKENS`、`SEAMEM_DEEP_OMIT`、`SEAMEM_DEEP_RENAME`、`SEAMEM_DEEP_PARAMETERS` 和 `SEAMEM_DEEP_FUSION_CONFIG`（JSON FusionConfig 覆盖；12 轮和摄入上限不能提高）。
+
+深度状态（快照、结构、描述和 `usage.jsonl`）位于 `$SEAMEM_HOME/projects/<project_id>/deep/<memory_key>/`。第一个问题会构建；后续问题恢复持久化的快照。引擎的 `transport.within` 会拒绝其 bundle 之外的绝对路径，因此插件维护自己的状态，而不写入引擎 checkout。
+
+深度路径仍然缺少什么，直说：
+
+- 它返回 Planner 的证据包，而不是综合后的答案：Reader（`FusionMemory.answer`）和答案校验都没有暴露。
+- 由描述条件驱动的 `survey`/`group_bootstrap`/`catalog_delivery` 来自 `runner.attach`，尚未应用；描述会构建并持久化，但基础 Planner 读取的是精确单元。
+- 记忆复用按源集合进行：任何新增的存储记录都会改变 memory key，并触发一次全新的构建。
+- 论文专用的 `FusionConfig` 开关（例如渐进控制或 query contract 绑定）保持引擎默认值；当参考描述符启用它们时，用 `SEAMEM_DEEP_FUSION_CONFIG` 覆盖。
+- 上游 transport 的 ledger/retry/accounting SQLite 以及 judge/scoring 层，被插件更简单的用量账本取代。
+
+## 隐私与限制
+
+- 仅本地：会话记录、索引和分片都在 `~/.seamem` 下；快速路径没有遥测、没有账户、没有网络。存储前机密信息会被替换为 `<redacted>`。见 [docs/PRIVACY.md](docs/PRIVACY.md)。
+- `forget` 删除一个会话及其记录；已构建的分片会留在磁盘上，直到被移除（构建过程不会回收它们）。
+- 深度召回为 opt-in，且只能通过 `SEAMEM_DEEP_*` 配置。没有 endpoint 时，`seamem_recall_deep` 返回明确错误，绝不会伪造 Planner 答案。配置后，它会把存储的会话文本发往该 endpoint，并返回原始证据，而不是生成的答案。
+- 不写入 `settings.json`、`AGENTS.md`、`CLAUDE.md`、`MEMORY.md` 或 `enabledPlugins`。Claude Code 侧唯一写入的路径是有记录、可撤销的 `~/.claude/skills/seamem` 符号链接；Codex/DeepSeek 的改动是备份后的块。
+
+见 [INTEGRATION.md](INTEGRATION.md)（设计契约）和 [SPEC.md](SPEC.md)（接口）。
+
+## 贡献者
+
+Zian Zhao、Mingxing Mu、Lu Mi（论文作者）；Nemon336（贡献者）。

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "seamem": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/seamem-run",
+      "args": ["mcp"],
+      "env": { "SEAMEM_HARNESS": "claude-code", "SEAMEM_PROJECT": "${CLAUDE_PROJECT_DIR}" }
+    }
+  }
+}

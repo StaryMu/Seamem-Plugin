@@ -1,0 +1,2 @@
+{"type": "user", "uuid": "s3-u1", "sessionId": "fixture-export", "timestamp": "2026-11-18T14:20:00Z", "cwd": "/workspace/fixture", "message": {"role": "user", "content": "导出任务要不要改成 asyncio 并发？"}}
+{"type": "assistant", "uuid": "s3-a1", "sessionId": "fixture-export", "timestamp": "2026-11-18T14:20:19Z", "cwd": "/workspace/fixture", "message": {"role": "assistant", "content": [{"type": "text", "text": "先不改。导出是 IO 密集但量很小，asyncio 会引入事件循环和兼容成本；当前线程池 max_workers=4 已经够用。等单次导出超过 5 万行再评估。"}]}}

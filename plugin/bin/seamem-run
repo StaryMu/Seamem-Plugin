@@ -1,0 +1,15 @@
+#!/bin/sh
+# SeaMem launcher: prefer the plugin venv, fall back to python3 on PATH.
+set -eu
+BIN_DIR=$(CDPATH= cd -P "$(dirname "$0")" && pwd)
+ROOT=$(dirname "$BIN_DIR")
+PY="$ROOT/.venv/bin/python"
+if [ ! -x "$PY" ]; then
+    if command -v python3 >/dev/null 2>&1; then
+        PY=python3
+    else
+        echo "seamem-run: no $ROOT/.venv/bin/python and no python3 on PATH" >&2
+        exit 127
+    fi
+fi
+exec "$PY" "$ROOT/bin/seamem-plugin" "$@"

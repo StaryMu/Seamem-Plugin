@@ -1,0 +1,4 @@
+{"type": "user", "uuid": "s1-u1", "sessionId": "fixture-cache", "timestamp": "2026-11-03T09:12:00Z", "cwd": "/workspace/fixture", "message": {"role": "user", "content": "我们为什么把缓存从 redis 换成 sqlite？"}}
+{"type": "assistant", "uuid": "s1-a1", "sessionId": "fixture-cache", "timestamp": "2026-11-03T09:12:08Z", "cwd": "/workspace/fixture", "message": {"role": "assistant", "content": [{"type": "text", "text": "因为这是单机部署，不想再运维一个 redis 服务。sqlite 提供事务性的本地存储，缓存和业务数据在同一个文件里，备份和回滚都简单。"}]}}
+{"type": "user", "uuid": "s1-u2", "sessionId": "fixture-cache", "timestamp": "2026-11-03T09:13:10Z", "cwd": "/workspace/fixture", "message": {"role": "user", "content": "那并发读写怎么办？"}}
+{"type": "assistant", "uuid": "s1-a2", "sessionId": "fixture-cache", "timestamp": "2026-11-03T09:13:22Z", "cwd": "/workspace/fixture", "message": {"role": "assistant", "content": [{"type": "text", "text": "写少读多，用 WAL 模式，单写多读足够。真的到了高并发再考虑 redis。"}]}}

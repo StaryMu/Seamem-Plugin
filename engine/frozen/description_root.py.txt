@@ -1,0 +1,64 @@
+"""Frozen functions executed by name; see load_functions in seamem.py."""
+
+def ordered_gists(rows):
+    ordered = sorted(rows, key=lambda row: row['ordinal'])
+    if not ordered or [r['ordinal'] for r in ordered] != list(range(len(ordered))):
+        raise ValueError('A complete, nonduplicated chronological window sequence is required')
+    if len({r['snapshot_hash'] for r in ordered}) != 1 or not all(r['query_blind'] for r in ordered):
+        raise ValueError('Mixed snapshot or question-conditioned gist')
+    return ordered
+
+
+def view(rows, merged=False):
+    return dict(kind='derived_chronological_spine', raw_source_fact_certified=False,
+        entries=[dict(window_ids=r['window_ids'] if merged else [r['window_id']], gist=r['gist']) for r in rows])
+
+
+def root_plan(gists, count_tokens, cap=8000):
+    rows = ordered_gists(gists)
+    direct = view(rows)
+    cost = count_tokens(canonical(direct).decode())
+    if cost <= cap:
+        return dict(merge_required=False, root=direct, root_tokens=cost, merge_requests=[])
+    requests = []
+    for start in range(0, len(rows), 8):
+        children = rows[start:start+8]
+        request = dict(stage='chart_spine_merge', instruction=INSTRUCTION, payload=dict(
+            passage_kind='derived_chronological_window_accounts',
+            passages=[dict(window_id=r['window_id'], gist=r['gist'], entities=r['entities']) for r in children],
+            output_schema=dict(gist='string: chronological account, at most 200 words',
+                               entities='array of strings: named people, places, and objects')))
+        requests.append(dict(section_id=f's{start//8:04d}', window_ids=[r['window_id'] for r in children],
+                             children_sha256=digest(canonical(children)), semantic_request=request))
+    return dict(merge_required=True, root=None, unmerged_tokens=cost, merge_requests=requests)
+
+
+def bind_section(response, request, request_sha256):
+    if not isinstance(response, dict) or set(response) != {'gist', 'entities'}:
+        raise ValueError('Section response must contain exactly gist and entities')
+    gist, entities = response['gist'], response['entities']
+    if not isinstance(gist, str) or not gist.strip() or len(gist.split()) > 200:
+        raise ValueError('Section gist must be nonempty and at most 200 words')
+    if not isinstance(entities, list) or not all(isinstance(s, str) and s.strip() for s in entities):
+        raise ValueError('Section entities must be nonempty strings')
+    return dict(section_id=request['section_id'], window_ids=request['window_ids'],
+        gist=gist.strip(), entities=entities, children_sha256=request['children_sha256'],
+        request_sha256=request_sha256, provenance='derived_from_bound_window_gists',
+        raw_source_fact_certified=False)
+
+
+def finish_root(plan, sections, count_tokens, cap=8000):
+    if not plan['merge_required']:
+        if sections:
+            raise ValueError('Unexpected merge outputs')
+        return plan['root']
+    expected = plan['merge_requests']
+    if len(sections) != len(expected):
+        raise ValueError('Missing merge output')
+    for section, request in zip(sections, expected):
+        if any(section[key] != request[key] for key in ('section_id', 'window_ids', 'children_sha256')):
+            raise ValueError('Merge provenance or sequence differs')
+    root = view(sections, merged=True)
+    if count_tokens(canonical(root).decode()) > cap:
+        raise ValueError('One merge level did not satisfy the 8000-token root cap')
+    return root

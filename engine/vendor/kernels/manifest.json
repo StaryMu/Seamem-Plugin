@@ -1,0 +1,109 @@
+{
+  "schema_version": "1.0.0",
+  "component": "seamem-kernels",
+  "sources": [
+    {
+      "component": "AR",
+      "files": [
+        {
+          "path": "__init__.py",
+          "sha256": "a2608bef424856af828b86e14c1ef33b253053a94ef4b0f1941a36dc5c2c9e0b"
+        },
+        {
+          "path": "ar_p001_dataset.py",
+          "sha256": "f07e69a381ff2ee1b42c3e08f4b9d86a3f624cc092a997fa7ef856fbafac6df9"
+        },
+        {
+          "path": "ar_p001_profile.py",
+          "sha256": "54e3b596f5fa6d682f240d9601d2ae5588ee93c2d146e8ef203c3014d07ce682"
+        },
+        {
+          "path": "ar_p002_claim_bridge.py",
+          "sha256": "5b4a4720dc919b696b97b7e4a5af74b28f009fc9fbd03831c3a97880b0421216"
+        },
+        {
+          "path": "ar_p003_owner_probe.py",
+          "sha256": "ff737dfdf53e1378a7ba37e91aafdba9efbb69fb6a2df4d6e9a453c6a23c2f46"
+        },
+        {
+          "path": "ar_p003_semantic_owner.py",
+          "sha256": "981e0a6b4355a6534596e909a99c9065e13ffc3abb2cafb1b55f18bbe584eb46"
+        },
+        {
+          "path": "ar_p004_descriptor_ablation.py",
+          "sha256": "51e03c44983a6d36a555fdb8d3bbbb2a6ba4e6e3326771522e33114d17556a98"
+        },
+        {
+          "path": "ar_p005_normalized_max.py",
+          "sha256": "f7147b3fcb228be4c9a06bbcfba1c7969ff8e2cd90abeca97abd345245305f3b"
+        },
+        {
+          "path": "ar_p006_pair_family.py",
+          "sha256": "1263f911c998ac23bbb0490a795db8beaac590c89ed8a6f316c16d77bbd07e68"
+        },
+        {
+          "path": "contracts.py",
+          "sha256": "705bb3a791a016e66b3e7e61ff74ec00b2b632eba911668f86e76e788675f351"
+        },
+        {
+          "path": "longmem_source_structure.py",
+          "sha256": "74e932457637cb875beb1c911789ba9ee43a385863d75be267f4c0a1ca93b6d0"
+        },
+        {
+          "path": "span_substrate.py",
+          "sha256": "9795f383054031c2fb125c477a1b8577891a51c6ad1abf834da9eafb979374a2"
+        }
+      ]
+    },
+    {
+      "component": "FC",
+      "files": [
+        {
+          "path": "fc_generic_semantic_runtime.py",
+          "sha256": "846b0b7f4a58f5243124a5d60e5ef227147132c9bf567285be59298dd1f7895f"
+        },
+        {
+          "path": "fc_generic_shadow.py",
+          "sha256": "b7b2899eb8ecc0000bb4df4ac04a704e05f3194fad8ab370f0eaa3c34265f714"
+        }
+      ]
+    },
+    {
+      "component": "shared_foundation",
+      "files": [
+        {
+          "path": "__init__.py",
+          "sha256": "3fe88876c7d6e1c706b59d54eb6f67cac0ea6542ee5772c7f379e019f0e2a811"
+        },
+        {
+          "path": "artifacts.py",
+          "sha256": "3e67e6f1d50b82b64eeb062ac051fc121aee7cfc9961b51d03d9fe4b259ec001"
+        },
+        {
+          "path": "canonical.py",
+          "sha256": "8a4dc60357bd35205f3ab46eefd3b013a56cceedf1f4e48ef87bbc49035b340b"
+        },
+        {
+          "path": "checkpoint.py",
+          "sha256": "f61dde2d0f52171f9be2bf36f81ab14c941fb4557b55b3d1941a57af9dad76e7"
+        },
+        {
+          "path": "interfaces.py",
+          "sha256": "fbded153125e23bbb2cf4c40bd52ca7c601717230951829f2b2da25b4f5bcd0c"
+        },
+        {
+          "path": "residual.py",
+          "sha256": "b5995d3335e30d47b7ddb58be12a23f3ddc7b51383ae876a22bcf3581ac4a32a"
+        },
+        {
+          "path": "selection.py",
+          "sha256": "b81070a40c575cbe58ba98bb2e9d0dc3ac7dfa3892153431ff88fd6b6592b368"
+        },
+        {
+          "path": "statistics.py",
+          "sha256": "d6d1214520d5ac8333056e55e005e567db78dbcf847b83687cf1b7656a04089f"
+        }
+      ]
+    }
+  ]
+}
