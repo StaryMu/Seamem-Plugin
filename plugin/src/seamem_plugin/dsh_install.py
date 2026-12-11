@@ -21,6 +21,7 @@ try:  # DSH install validates its YAML patch file with PyYAML.
 except ImportError:  # pragma: no cover - named in the import error below
     yaml = None
 
+from . import platform_commands
 from .lifecycle import InstallPlan, absolute, replace_block
 
 DSH_START = '# >>> seamem mcp (managed) >>>'
@@ -49,7 +50,7 @@ def _require_yaml() -> Any:
 
 def dsh_payload(root: Path, project: str) -> dict[str, Any]:
     """The MCP client entry as a plain mapping."""
-    run_path = str(root / 'bin' / 'seamem-run')
+    run_path = str(platform_commands.launcher_path(root))
     project_text = str(project)
     return {
         'id': DSH_ENTRY_ID,
@@ -101,7 +102,7 @@ def dsh_plugin_block(root: Path, project: str) -> str:
         DSH_PLUGIN_START,
         f'- id: {DSH_PLUGIN_ENTRY_ID}',
         '  config:',
-        f'    command: {json.dumps(str(root / "bin" / "seamem-run"), ensure_ascii=False)}',
+        f'    command: {json.dumps(str(platform_commands.launcher_path(root)), ensure_ascii=False)}',
         f'    project: {json.dumps(str(project), ensure_ascii=False)}',
         '    timeoutMs: 2000',
         '    maxChars: 6000',
