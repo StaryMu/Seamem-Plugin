@@ -1,11 +1,14 @@
-"""Background Codex ingest service: launchd on macOS, systemd on Linux.
+"""Background ingest service: launchd, systemd, or Windows Task Scheduler.
 
 The service runs exactly the command a user would run by hand
-(``seamem-plugin watch --harness codex``).  Only ``install codex --watch
+(``seamem-run watch --harness codex``).  Only ``install codex --watch
 --apply`` writes and loads it; every live path is recorded in
 ``install-state.json`` so ``uninstall codex`` can stop and remove it.
 
-Windows returns an explicit "not supported" result and writes nothing.
+macOS uses a LaunchAgent, Linux a systemd user unit, and Windows a per-user
+Task Scheduler task created with ``schtasks``.  The Windows task runs the
+``bin\\seamem-run.cmd`` launcher at logon; no WSL, Docker or admin rights are
+needed.  Unsupported platforms return an explicit result and write nothing.
 """
 from __future__ import annotations
 
@@ -27,11 +30,13 @@ logger = logging.getLogger(__name__)
 
 LABEL_PREFIX = 'com.seamem.watch'
 UNIT_PREFIX = 'seamem-watch'
+TASK_PREFIX = 'seamem-watch'
+WINDOWS_LAUNCHER = 'seamem-run.cmd'
 DEFAULT_INTERVAL = 5
 ROLE = 'watch-service'
-SUPPORTED = ('darwin', 'linux')
-UNSUPPORTED_DETAIL = ('watch service is macOS/Linux only and Windows is not supported by '
-                      'SeaMem; no files were written')
+SUPPORTED = ('darwin', 'linux', 'windows')
+UNSUPPORTED_DETAIL = ('watch service supports macOS, Linux and Windows; this platform is not '
+                      'supported; no files were written')
 _PLATFORM_ENV = 'SEAMEM_SERVICE_PLATFORM'
 
 
@@ -65,23 +70,39 @@ def _unit(config: Config, harness: str = 'codex') -> str:
     return f'{UNIT_PREFIX}-{_digest(config, harness)}.service'
 
 
+def task_name(config: Config, harness: str = 'codex') -> str:
+    """Stable per-user Task Scheduler task name for this project and harness."""
+    return f'{TASK_PREFIX}-{_digest(config, harness)}'
+
+
 def service_path(config: Config, harness: str = 'codex', *, system: str | None = None) -> Path:
-    """The live service definition path for this platform."""
+    """The live service definition path (Windows returns the task name)."""
     system = system or _system()
     if system == 'darwin':
         return Path.home() / 'Library' / 'LaunchAgents' / f'{_label(config, harness)}.plist'
+    if system == 'windows':
+        return Path(task_name(config, harness))
     return Path.home() / '.config' / 'systemd' / 'user' / _unit(config, harness)
 
 
 def watch_command(plugin_root: str | Path, project_root: str | Path,
-                  harness: str = 'codex', interval: float = DEFAULT_INTERVAL) -> list[str]:
-    """Program arguments: venv python, entry point, ``watch`` and its flags."""
+                  harness: str = 'codex', interval: float = DEFAULT_INTERVAL, *,
+                  system: str | None = None) -> list[str]:
+    """Program arguments: the launcher/entry point, ``watch`` and its flags.
+
+    Windows runs ``bin\\seamem-run.cmd`` because Task Scheduler cannot execute a
+    shebang script.  macOS and Linux keep the direct venv-python command, so
+    existing LaunchAgents and systemd units stay byte-for-byte compatible.
+    """
     root = Path(plugin_root).expanduser().resolve()
     count = float(interval)
     step = str(int(count)) if count.is_integer() else str(count)
+    project = str(Path(project_root).expanduser().resolve())
+    if (system or _system()) == 'windows':
+        return [str(root / 'bin' / WINDOWS_LAUNCHER), 'watch', '--harness', harness,
+                '--interval', step, '--project', project]
     return [str(bootstrap.venv_python(root)), str(root / 'bin' / 'seamem-plugin'),
-            'watch', '--harness', harness, '--interval', step,
-            '--project', str(Path(project_root).expanduser().resolve())]
+            'watch', '--harness', harness, '--interval', step, '--project', project]
 
 
 def _logs(config: Config, harness: str = 'codex') -> tuple[Path, Path]:
@@ -172,8 +193,12 @@ def _write(path: Path, content: bytes | str) -> None:
 def _sandbox_path(config: Config, harness: str, dest: str | Path | None, system: str) -> Path:
     base = (Path(dest).expanduser() if dest
             else lifecycle.state_home() / 'sandbox' / f'{harness}-watch')
-    name = (f'{_label(config, harness)}.plist' if system == 'darwin'
-            else _unit(config, harness))
+    if system == 'darwin':
+        name = f'{_label(config, harness)}.plist'
+    elif system == 'windows':
+        name = f'{task_name(config, harness)}.cmd'
+    else:
+        name = _unit(config, harness)
     return base / name
 
 
@@ -183,6 +208,117 @@ def _version(root: Path) -> str:
         return str(raw.get('version', '0.0.0'))
     except (OSError, ValueError):
         return '0.0.0'
+
+
+def _windows_command_line(parts: Sequence[str]) -> str:
+    """One Windows command line using CRT quoting (spaces, quotes, Unicode)."""
+    return subprocess.list2cmdline([str(part) for part in parts])
+
+
+def _schtasks_commands(name: str, task_line: str = '', *, load: bool) -> list[list[str]]:
+    """``schtasks`` argv lists for creating/starting or stopping/deleting a task."""
+    if load:
+        return [
+            ['schtasks', '/End', '/TN', name],
+            ['schtasks', '/Create', '/TN', name, '/TR', task_line,
+             '/SC', 'ONLOGON', '/RL', 'LIMITED', '/F'],
+            ['schtasks', '/Run', '/TN', name],
+        ]
+    return [['schtasks', '/End', '/TN', name],
+            ['schtasks', '/Delete', '/TN', name, '/F']]
+
+
+def _task_is_ours(name: str, detail: str) -> bool:
+    """Refuse to delete a task whose queried definition is clearly foreign.
+
+    ``schtasks /Query /XML`` returns a task definition; recognisable XML
+    without the SeaMem marker is left alone.  Opaque output (including mocked
+    results) trusts the digest-derived task name, which only SeaMem creates.
+    """
+    text = (detail or '').lower()
+    if not text or 'seamem' in text or name.lower() in text:
+        return True
+    return '<task' not in text
+
+
+def _remove_task(name: str, *, dry_run: bool) -> dict[str, Any]:
+    """Stop and delete one SeaMem Task Scheduler task; never raise."""
+    commands = _schtasks_commands(name, load=False)
+    if dry_run:
+        return {'path': name, 'action': 'remove-task', 'commands': commands, 'removed': False}
+    exists, queried = _run(['schtasks', '/Query', '/TN', name, '/XML'])
+    if not exists:
+        return {'path': name, 'action': 'absent', 'commands': [], 'removed': False,
+                'detail': 'task not found'}
+    if not _task_is_ours(name, queried):
+        return {'path': name, 'action': 'left-untouched', 'commands': [], 'removed': False,
+                'detail': 'existing task is not a SeaMem task'}
+    _run(commands[0])  # a stopped task returns non-zero; absence is fine here
+    removed, detail = _run(commands[1])
+    if not removed:
+        return {'path': name, 'action': 'remove-failed', 'commands': commands,
+                'removed': False, 'detail': detail or 'schtasks delete failed'}
+    return {'path': name, 'action': 'removed-service', 'commands': commands,
+            'removed': True, 'detail': detail}
+
+
+def _windows_sandbox(root: Path, config: Config, harness: str, name: str) -> str:
+    """A runnable ``.cmd`` plan for the per-user task, written in sandbox mode."""
+    command = watch_command(root, config.project_root, harness, system='windows')
+    create = _schtasks_commands(name, _windows_command_line(command), load=True)
+    rows = ['@echo off',
+            'chcp 65001 >nul',
+            f'rem SeaMem {harness} watch-service sandbox for {config.project_root}',
+            'rem Run this script to create and start the per-user logon task.',
+            *(_windows_command_line(row) for row in create)]
+    # Plain newlines: Path.write_text translates them to CRLF on Windows.
+    return '\n'.join(rows) + '\n'
+
+
+def _install_windows(config: Config, root: Path, harness: str, *, live: bool,
+                     dry_run: bool, dest: str | Path | None,
+                     base: dict[str, Any]) -> dict[str, Any]:
+    """Create (or plan) the per-user logon task that runs the watcher."""
+    name = task_name(config, harness)
+    command = watch_command(root, config.project_root, harness, system='windows')
+    loads = _schtasks_commands(name, _windows_command_line(command), load=True)
+    target = name if live else str(_sandbox_path(config, harness, dest, 'windows'))
+    plan = [{'path': target, 'role': ROLE, 'action': 'create',
+             'applied': bool(live and not dry_run)}]
+    common = {**base, 'name': name, 'label': name, 'unit': name,
+              'command': command, 'actions': plan}
+    if dry_run:
+        return {**common, 'applied': False, 'live': live, 'path': target,
+                'commands': loads if live else [], 'detail': 'dry run; nothing was written'}
+    if not live:
+        _write(Path(target), _windows_sandbox(root, config, harness, name))
+        logger.info('wrote watch service sandbox %s', target)
+        return {**common, 'applied': False, 'live': False, 'path': target,
+                'commands': [], 'loaded': False,
+                'detail': f'sandbox service written to {target}; rerun with --apply to create the task'}
+    if not bootstrap.venv_python(root).is_file():
+        return {**common, 'applied': False, 'live': True, 'path': None,
+                'commands': loads, 'loaded': False,
+                'detail': f'plugin venv missing: run {root / "bin" / "seamem-plugin"} bootstrap first'}
+    _run(loads[0])  # stop a running copy so a reinstall upgrades cleanly
+    created, create_detail = _run(loads[1])
+    if not created:
+        return {**common, 'applied': False, 'live': True, 'path': None,
+                'commands': loads, 'loaded': False,
+                'detail': f'{" ".join(loads[1])} failed: {create_detail or "no output"}'}
+    started, run_detail = _run(loads[2])
+    running = (run_detail or '').lower()
+    loaded = bool(started) or 'already running' in running or 'currently running' in running
+    item = lifecycle.Item(harness=harness, role=ROLE, path=name, applied=True,
+                          version=_version(root), timestamp=lifecycle.now(),
+                          mode='service', marker={'kind': 'schtasks', 'label': name})
+    lifecycle.record([item], plugin_version=_version(root))
+    logger.info('installed watch task %s (loaded=%s)', name, loaded)
+    detail = run_detail if loaded and run_detail else 'loaded'
+    if not loaded:
+        detail = f'created task {name}; start failed: {run_detail or "no output"}'
+    return {**common, 'applied': True, 'live': True, 'path': name,
+            'commands': loads, 'loaded': loaded, 'detail': detail}
 
 
 def install_service(config: Config | str | Path, plugin_root: str | Path, *,
@@ -202,6 +338,9 @@ def install_service(config: Config | str | Path, plugin_root: str | Path, *,
         logger.warning('watch service unsupported on %s', system)
         return {**base, 'applied': False, 'live': False, 'path': None,
                 'detail': UNSUPPORTED_DETAIL, 'commands': [], 'actions': []}
+    if system == 'windows':
+        return _install_windows(cfg, root, harness, live=bool(apply), dry_run=bool(dry_run),
+                                dest=dest, base=base)
     live = bool(apply)
     if live and not dry_run and not bootstrap.venv_python(root).is_file():
         return {**base, 'applied': False, 'live': True, 'path': None,
@@ -308,6 +447,8 @@ def _is_ours(path: Path, label: str) -> bool:
 
 
 def _remove_target(path: Path, kind: str, label: str, *, dry_run: bool) -> dict[str, Any]:
+    if kind == 'schtasks':
+        return _remove_task(str(label or path), dry_run=dry_run)
     commands = _commands(kind, path, load=False)
     if not path.exists() and not path.is_symlink():
         return {'path': str(path), 'action': 'absent', 'commands': [], 'removed': False}
@@ -336,6 +477,14 @@ def uninstall_service(config: Config | str | Path, plugin_root: str | Path | Non
     if system not in SUPPORTED:
         return {'platform': system, 'supported': False, 'applied': False,
                 'dry_run': bool(dry_run), 'path': None, 'detail': UNSUPPORTED_DETAIL}
+    if system == 'windows':
+        name = task_name(cfg, harness)
+        result = _remove_task(name, dry_run=dry_run)
+        if not dry_run:
+            _drop_items(Path(name))
+        return {'platform': system, 'supported': True, 'harness': harness,
+                'dry_run': bool(dry_run), 'applied': bool(result['removed']),
+                **result, 'name': name}
     kind = 'launchd' if system == 'darwin' else 'systemd'
     path = service_path(cfg, harness, system=system)
     result = _remove_target(path, kind, _label(cfg, harness), dry_run=dry_run)
@@ -354,7 +503,9 @@ def uninstall_recorded(harness: str = 'all', *, dry_run: bool = False) -> dict[s
     actions = []
     for item in items:
         kind = (item.marker or {}).get('kind') or (
-            'launchd' if str(item.path).endswith('.plist') else 'systemd')
+            'launchd' if str(item.path).endswith('.plist')
+            else 'schtasks' if str(item.path).startswith(f'{TASK_PREFIX}-')
+            else 'systemd')
         label = (item.marker or {}).get('label') or Path(item.path).stem
         actions.append(_remove_target(Path(item.path), kind, label, dry_run=dry_run))
     if items and not dry_run:

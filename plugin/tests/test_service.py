@@ -163,8 +163,10 @@ class MacServiceTests(ServiceCase):
         self.assertTrue(path.is_file())
         run.assert_not_called()
 
-    def test_windows_returns_unsupported_and_writes_nothing(self) -> None:
-        with mock.patch.dict(os.environ, {'SEAMEM_SERVICE_PLATFORM': 'windows'}), \
+    def test_unknown_platform_returns_unsupported_and_writes_nothing(self) -> None:
+        # Windows is covered by test_service_windows.py; this pins the fallback
+        # for platforms SeaMem has no native service integration for.
+        with mock.patch.dict(os.environ, {'SEAMEM_SERVICE_PLATFORM': 'plan9'}), \
                 self.mock_commands() as run:
             result = service.install_service(self.cfg, self.plugin, apply=True)
         self.assertFalse(result['supported'])
