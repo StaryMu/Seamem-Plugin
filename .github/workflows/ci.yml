@@ -174,4 +174,21 @@ jobs:
           $modules += Get-ChildItem -Path (Join-Path $env:GITHUB_WORKSPACE 'plugin\tests') -Filter 'test_*windows*.py' | ForEach-Object { $_.BaseName }
           $modules = @($modules | Select-Object -Unique)
           Write-Host "Windows unit modules: $($modules -join ', ')"
-          python -m unittest -v @modules
+          $output = python -m unittest -v @modules 2>&1
+          $code = $LASTEXITCODE
+          $output | Tee-Object -FilePath test-output.txt
+          if ($code -ne 0) { exit $code }
+      - name: Windows test failure summary
+        if: failure()
+        shell: pwsh
+        run: |
+          if (Test-Path test-output.txt) {
+            $lines = Get-Content test-output.txt | Where-Object {
+              $_ -match '^(FAIL|ERROR):' -or $_ -match '^Ran ' -or $_ -match '^FAILED'
+            }
+            if (-not $lines) { $lines = Get-Content test-output.txt | Select-Object -Last 80 }
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '## Windows test failures'
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+            $lines | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+          }
