@@ -1,19 +1,21 @@
-"""Opt-in deep recall: real SeaMem construction plus the engine query Planner.
+"""Opt-in deep recall: the paper SeaMem construction and query path.
 
-The shipped fast path (``seamem_search``) is 0-call and structure-only.  This
-module is its explicit counterpart: it builds or restores a memory with the
-engine's real ``FusionMemory.ingest`` (claims, relation proposals, Families),
-runs ``structure_owners.build`` and the source-bound generated descriptions,
-then asks ``FusionMemory.query`` with the paper's hard caps (40 model calls,
-12 Planner rounds, 272k input tokens per request) and an optional USD ceiling.
-The Reader/answer stage is intentionally not invoked: the result is the exact
-evidence packet, not a synthesized answer.
+The shipped fast path (``seamem_search``) is unchanged: it is 0-call,
+structure-backed BM25 over stored transcripts and is *not* paper execution.
+
+This module is the explicit deep path.  It maps stored sessions to the paper's
+``SourceEvidence`` shape and runs the paper entry points from the repository
+root: ``runner.ingest_memory`` with the paper ``FusionConfig``
+(``ingest_chunk_chars=64000``), ``structure_owners.build`` with the paper
+source spans, ``runner.descriptions``, then ``MemoryCache.restore`` with the
+frozen baseline/full profile, ``seamem.attach`` (survey, retrieval view, groups,
+catalog delivery), the paper Planner (``adapter.query``) and Reader
+(``adapter.answer``).  Planner and Reader are never reimplemented here.
 
 Deep recall needs an OpenAI-compatible Chat Completions endpoint configured by
 ``SEAMEM_DEEP_BASE_URL``, ``SEAMEM_DEEP_API_KEY`` and ``SEAMEM_DEEP_MODEL``.
-It returns original evidence with provenance refs, never a generated answer.
-State and usage ledgers live under ``$SEAMEM_HOME``; the engine checkout and
-harness configs are never written.
+State and usage ledgers live under ``$SEAMEM_HOME``; the paper checkout, the
+engine tree and the benchmark data are never written.
 """
 from __future__ import annotations
 
@@ -26,9 +28,9 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from . import config as config_module
-from . import deep_construct
+from . import paper_runtime
 from .deep_backend import (DEFAULT_INPUT_LIMIT, MAX_QUESTION_CALLS, DeepConfigError,
-                           DeepError, DeepSettings, UsageLedger)
+                           DeepSettings, UsageLedger)
 from .format import HEADER, WRAPPER_CLOSE, escape_evidence
 from .store import Store
 
@@ -111,50 +113,59 @@ def recall(question: str, *, project: str | Path | None = None,
         raise DeepRecallUnavailable(
             f'no stored records at {cfg.db_path}; run seamem-plugin ingest first')
     with Store(cfg.db_path) as store:
-        records = deep_construct.load_records(store)
+        records = paper_runtime.load_records(store)
     if not records:
         raise DeepRecallUnavailable('no stored records for this project; nothing to recall')
 
-    engine = deep_construct.load_engine()
-    sources, descriptors = deep_construct.sources_from_records(engine, records)
-    config = deep_construct.fusion_config(engine, construction_calls)
-    memory_key = deep_construct.memory_identity(engine, sources, descriptors,
-                                                settings.model, config)
-    workdir = Path(cfg.state_dir) / 'deep' / memory_key
-    ledger = UsageLedger(budget_usd=usd_cap, price_input=settings.price_input,
-                         price_output=settings.price_output,
-                         log_path=workdir / 'usage.jsonl')
-    state = None
     try:
-        state = deep_construct.ensure_memory(
-            engine, sources, descriptors, settings, ledger, workdir,
-            memory_key=memory_key, construction_calls=construction_calls)
-        packet, backend = deep_construct.query_packet(
-            engine, state, question, settings, ledger, budget_calls=call_cap)
-        construction = dict(state.record)
-        stats = {
-            'requested_calls': requested_calls,
-            'max_calls': call_cap,
-            'max_rounds': int(getattr(state.memory.config, 'max_rounds', 12)),
-            'max_input_tokens': min(settings.input_limit, DEFAULT_INPUT_LIMIT),
-            'planner': deep_construct.trace_summary(packet, backend),
-            'accounting': ledger.summary(),
-        }
-        result = {
-            'mode': 'deep',
-            'query': question,
-            'evidence': deep_construct.evidence_rows(packet),
-            'construction': construction,
-            'stats': stats,
-            'limits': {'calls': call_cap, 'rounds': stats['max_rounds'],
-                       'input_tokens': stats['max_input_tokens'], 'usd': usd_cap},
-            'state_dir': str(workdir),
-        }
-    finally:
-        if state is not None:
-            state.close()
+        modules = paper_runtime.load()
+    except paper_runtime.PaperRuntimeUnavailable as error:
+        raise DeepRecallUnavailable(str(error)) from error
+    ledger = UsageLedger(budget_usd=usd_cap, price_input=settings.price_input,
+                         price_output=settings.price_output)
+    memory = paper_runtime.build(
+        modules, records, state_dir=cfg.state_dir, settings=settings, ledger=ledger,
+        construction_calls=construction_calls)
+    query = paper_runtime.query(memory, question, settings=settings, ledger=ledger,
+                                budget_calls=call_cap)
+    construction = dict(memory.record)
+    rounds = int(memory.fusion_config.get('max_rounds', 12))
+    input_tokens = min(settings.input_limit,
+                       int(memory.profile.get('input_limit', DEFAULT_INPUT_LIMIT)))
+    planner = paper_runtime.trace_summary(query.packet, query.backend)
+    # The Reader call is not a Planner round; keep the cap comparisons honest.
+    planner['planner_calls'] = sum(1 for stage in query.backend.stages if stage != 'answer')
+    stats = {
+        'requested_calls': requested_calls,
+        'max_calls': call_cap,
+        'max_rounds': rounds,
+        'max_input_tokens': input_tokens,
+        'pipeline': list(query.pipeline),
+        'chain': dict(query.chain),
+        'planner': planner,
+        'reader': {'called': 'adapter.answer' in query.pipeline,
+                   'status': query.answer.get('answer_status'),
+                   'reason': query.answer.get('answer_reason')},
+        'accounting': ledger.summary(),
+    }
+    result = {
+        'mode': 'deep',
+        'path': 'paper',
+        'query': question,
+        'answer': query.answer.get('answer'),
+        'answer_status': query.answer.get('answer_status'),
+        'answer_reason': query.answer.get('answer_reason'),
+        'evidence': paper_runtime.evidence_rows(query.packet),
+        'construction': construction,
+        'stats': stats,
+        'limits': {'calls': call_cap, 'rounds': rounds,
+                   'input_tokens': input_tokens, 'usd': usd_cap,
+                   'ingest_chunk_chars': int(
+                       memory.fusion_config.get('ingest_chunk_chars', 0))},
+        'state_dir': str(memory.workdir),
+    }
 
-    _write_query_record(workdir, question, result)
+    _write_query_record(memory.workdir, question, result)
     return result
 
 
@@ -175,11 +186,14 @@ def render(result: Mapping[str, Any]) -> str:
     if not rows:
         lines.append('(no evidence)')
     lines.append(WRAPPER_CLOSE)
+    if result.get('answer'):
+        lines.append('answer: ' + escape_evidence(str(result['answer'])))
     stats = result.get('stats') or {}
     planner = stats.get('planner') or {}
     accounting = stats.get('accounting') or {}
     lines.append(json.dumps({'stop_reason': planner.get('stop_reason'),
                              'planner_rounds': planner.get('planner_rounds'),
+                             'answer_status': result.get('answer_status'),
                              'calls': accounting.get('calls'),
                              'usd': accounting.get('spent_usd')}, ensure_ascii=False))
     return '\n'.join(lines)

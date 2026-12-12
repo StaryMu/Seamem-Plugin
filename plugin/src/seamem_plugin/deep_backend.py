@@ -92,8 +92,22 @@ class ChatBackend:
         request = self.prepare(semantic, cap)
         return request, self._execute(logical, request, str(semantic.get('stage', '')))
 
+    def dispatch_raw(self, logical: str, request: dict[str, Any],
+                     stage: str = '') -> str:
+        """Dispatch one fully built request and return the assistant text.
+
+        The paper's description binders parse the assistant text themselves, so
+        they need the unparsed content; caps and accounting are identical to
+        :meth:`_execute`.
+        """
+        return self._exchange(logical, request, stage)[1]
+
     def _execute(self, logical: str, request: dict[str, Any],
                  stage: str) -> Mapping[str, Any]:
+        return _content(self._exchange(logical, request, stage)[0], logical)
+
+    def _exchange(self, logical: str, request: dict[str, Any],
+                  stage: str) -> tuple[Mapping[str, Any], str]:
         if self.calls >= self.max_calls:
             self._capacity(f'depth call ceiling reached ({self.max_calls}) before {logical}')
         estimate = estimate_request(request)
@@ -112,7 +126,7 @@ class ChatBackend:
         response = self._send(request)
         usage = response.get('usage') if isinstance(response, Mapping) else None
         self.ledger.settle(reservation, usage, logical, stage)
-        return _content(response, logical)
+        return response, _content_text(response, logical)
 
     def _send(self, request: dict[str, Any]) -> Mapping[str, Any]:
         sender = self.sender or type(self).default_sender
@@ -156,20 +170,26 @@ def _endpoint(base_url: str) -> str:
     return base + '/chat/completions'
 
 
-def _content(response: Mapping[str, Any], logical: str) -> Mapping[str, Any]:
-    """Parse the assistant JSON exactly like the upstream runner."""
+def _content_text(response: Mapping[str, Any], logical: str) -> str:
+    """Return the assistant text; a structured mapping is re-serialized as JSON."""
     choices = response.get('choices') if isinstance(response, Mapping) else None
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], Mapping):
         raise DeepCallError(f'provider returned no choices for {logical}')
     message = choices[0].get('message') or {}
     content = message.get('content') if isinstance(message, Mapping) else None
     if isinstance(content, Mapping):
-        return content
+        return json.dumps(content, ensure_ascii=False, allow_nan=False)
     if isinstance(content, list):
         content = ''.join(str(part.get('text', '')) for part in content
                           if isinstance(part, Mapping))
     if not isinstance(content, str):
         raise DeepCallError(f'provider returned empty content for {logical}')
+    return content
+
+
+def _content(response: Mapping[str, Any], logical: str) -> Mapping[str, Any]:
+    """Parse the assistant JSON exactly like the upstream runner."""
+    content = _content_text(response, logical)
     try:
         value = json.loads(content)
     except ValueError:

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -19,8 +20,8 @@ SRC = PLUGIN / 'src'
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from seamem_plugin import (cli, config, deep_backend, deep_construct, deep_recall,
-                           engine_bridge, mcp)  # noqa: E402
+from seamem_plugin import (cli, config, deep_backend, deep_recall, engine_bridge,
+                           mcp)  # noqa: E402
 from seamem_plugin.deep_backend import (ChatBackend, DeepBudgetError, DeepConfigError,
                                         DeepSettings, UsageLedger)  # noqa: E402
 from seamem_plugin.model import Record  # noqa: E402
@@ -57,26 +58,57 @@ def _reply(payload, input_tokens=100, output_tokens=20):
             'usage': {'prompt_tokens': input_tokens, 'completion_tokens': output_tokens}}
 
 
+def _fallback_claim(handle, text):
+    """One source-backed claim for records that carry none of the fixture quotes."""
+    quote = text[:80]
+    words = []
+    seen = set()
+    for match in re.finditer(r'[A-Za-z][A-Za-z0-9]*', quote):
+        if match.group().casefold() in seen:
+            continue
+        seen.add(match.group().casefold())
+        words.append((match.group(), match.start()))
+        if len(words) == 3:
+            break
+    if len(words) < 3:
+        return None
+    (subject, subject_start), (relation, relation_start), (value, value_start) = words
+    return dict(source=handle, quote=quote, start=0,
+                subject=subject, subject_start=subject_start,
+                relation=relation, relation_start=relation_start,
+                value=value, value_start=value_start,
+                subject_key=subject.casefold(), relation_key=relation.casefold(),
+                value_key=value.casefold())
+
+
 class FakeSender:
-    """Deterministic construction/description/planner responses for the engine."""
+    """Deterministic paper observe/relate/description/Planner/Reader responses."""
 
     def __init__(self) -> None:
         self.plan_calls = 0
         self.always_locate = False
         self.calls = 0
+        self.stages = []
 
     def __call__(self, request):
         self.calls += 1
         body = json.loads(request['messages'][1]['content'])
         stage, payload = body['stage'], body['payload']
+        self.stages.append(stage)
         if stage == 'observe':
             claims = []
             for row in payload['sources']:
+                matched = False
                 for quote, subject, relation, value, sk, rk, vk in CLAIMS:
                     if quote in row['text']:
                         claims.append({'source': row['source'], 'quote': quote,
                                        'subject': subject, 'relation': relation, 'value': value,
                                        'subject_key': sk, 'relation_key': rk, 'value_key': vk})
+                        matched = True
+                if not matched:
+                    claim = _fallback_claim(row['source'], row['text'])
+                    if claim is not None:
+                        claims.append(claim)
             return _reply({'claims': claims,
                            'complete_sources': [row['source'] for row in payload['sources']]},
                           input_tokens=400, output_tokens=80)
@@ -94,10 +126,15 @@ class FakeSender:
         if stage == 'plan':
             self.plan_calls += 1
             if self.always_locate or self.plan_calls == 1:
-                return _reply({'needs': ['find the cache decision'],
-                               'action': {'tool': 'locate', 'args': {'query': 'redis sqlite'}}},
+                return _reply({'action': 'retrieve', 'query': 'redis sqlite', 'owners': [],
+                               'retain': [], 'missing': 'find the cache decision',
+                               'reason': 'bootstrap local search'},
                               input_tokens=180, output_tokens=20)
-            return _reply({'needs': [], 'action': {'tool': 'finish', 'args': {}}},
+            return _reply({'action': 'finish', 'answer': 'sqlite', 'owners': [],
+                           'retain': [], 'missing': None, 'reason': ''},
+                          input_tokens=180, output_tokens=15)
+        if stage == 'answer':
+            return _reply({'answer': 'sqlite', 'answer_status': 'answered'},
                           input_tokens=180, output_tokens=15)
         raise AssertionError(f'unexpected stage {stage}')
 
@@ -221,7 +258,7 @@ class EngineDeepRecallTest(unittest.TestCase):
         if not ok:
             raise unittest.SkipTest('engine unavailable: ' + detail)
         try:
-            deep_construct.load_engine()
+            engine_bridge._load_engine()
         except Exception as error:  # missing numpy/sklearn/tiktoken in this interpreter
             raise unittest.SkipTest(f'engine import failed: {error}')
 
