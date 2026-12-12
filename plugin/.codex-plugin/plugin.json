@@ -1,6 +1,6 @@
 {
   "name": "seamem",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Evidence-first long-term memory for coding agents, from the SeaMem project.",
   "author": {
     "name": "SeaMem contributors"

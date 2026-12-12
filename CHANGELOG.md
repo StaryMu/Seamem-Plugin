@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.1 — 2026-12-12
+
+- Docs-only: add the paper's MemoryAgentBench cost-vs-quality figure
+  (Overall score against total tokens, log scale, three backbones) to both
+  READMEs, linked from the plugin README Evals section.
+
 ## 2.2.0 — 2026-12-12
 
 - Add three selectable per-project retrieval modes: `paper`, `fast` (default)
