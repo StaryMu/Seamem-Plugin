@@ -440,7 +440,9 @@ tokenizer, state, shards, hooks, co-installed plugins, project opt-in and the le
 
 ## Evals
 
-A reproducible native-vs-plugin memory test lives in
+The paper's MemoryAgentBench cost-vs-quality comparison (Figure 1) is shown in
+the root [README](../README.md#paper-benchmark-cost-vs-quality). A reproducible
+native-vs-plugin memory test lives in
 [evals/memory-recall/README.md](evals/memory-recall/README.md).
 
 ## How recall works

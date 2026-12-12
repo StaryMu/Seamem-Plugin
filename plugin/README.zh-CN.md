@@ -297,7 +297,9 @@ Windows 上把这些命令里的 `seamem-plugin` 换成 `plugin\bin\seamem-run.c
 
 ## 评测
 
-一个可复现的原生 vs 插件记忆测试位于 [evals/memory-recall/README.md](evals/memory-recall/README.md)。
+论文在 MemoryAgentBench 上的成本-vs-质量对比图（图 1）见根目录
+[README](../README.zh-CN.md#论文-benchmark成本-vs-质量)。一个可复现的原生 vs 插件
+记忆测试位于 [evals/memory-recall/README.md](evals/memory-recall/README.md)。
 
 ## 召回如何工作
 

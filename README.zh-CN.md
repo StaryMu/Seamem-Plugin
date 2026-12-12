@@ -303,6 +303,19 @@ Windows 上把这些命令里的 `seamem-plugin` 换成 `plugin\bin\seamem-run.c
 
 `~/.seamem/install-state.json` 记录每一条受管理路径、备份、harness 和版本。`uninstall <harness>` 只删除有记录的项目，并保留备份；Windows 上还会删除有记录的当前用户 Scheduled Task。`--purge-state` 删除状态主目录（有保护）。`doctor` 检查 manifest、venv、分词器、状态、分片、hooks、共同安装的插件、项目 opt-in 和账本。
 
+## 论文 benchmark：成本 vs 质量
+
+![论文图 1：三个骨干上 Overall 分数与总 token（对数轴）](docs/assets/paper-scatter.png)
+
+**论文结果（MemoryAgentBench，2,071 题）：** SeaMem 在三个骨干上都拿到最高
+Overall。在 gpt-5.4-mini 上，比 SeaMem 用 token 更少的系统至少低 6.1 分；用
+token 更多的系统至少低 4.1 分（阴影区域：token 更多且 Overall 更低）。对比方法
+包括长上下文直读、BM25-45k、RAPTOR、HippoRAG 2、REMem、LightMem、A-MEM 和
+Infini Memory。
+
+该图来自论文（[arXiv:2612.13756](https://arxiv.org/abs/2612.13756) 图 1），报告
+的是论文自己的实验，不是本插件的自测；插件自测效果见下。
+
 ## 实测效果
 
 ![原生 agent vs SeaMem 插件](docs/assets/eval-summary.zh.svg)

@@ -464,6 +464,22 @@ on Windows it also deletes the recorded per-user Scheduled Task.
 `--purge-state` removes the state home (guarded). `doctor` checks manifests, venv,
 tokenizer, state, shards, hooks, co-installed plugins, project opt-in and the ledger.
 
+## Paper benchmark: cost vs quality
+
+![Paper Figure 1: Overall score against total tokens (log scale) on three backbones](docs/assets/paper-scatter.png)
+
+**Paper result (MemoryAgentBench, 2,071 questions):** SeaMem has the highest
+Overall on each of the three backbones. On gpt-5.4-mini, every system that uses
+fewer tokens than SeaMem scores at least 6.1 points lower, and every system that
+uses more scores at least 4.1 points lower (shaded region: more tokens and a
+lower Overall). The compared systems include long-context reading, BM25-45k,
+RAPTOR, HippoRAG 2, REMem, LightMem, A-MEM and Infini Memory.
+
+This figure is from the paper
+([arXiv:2612.13756](https://arxiv.org/abs/2612.13756), Figure 1) and reports the
+paper's runs, not this plugin's own benchmark; the plugin's synthetic effect is
+below.
+
 ## Measured effect
 
 ![Native agent vs SeaMem plugin](docs/assets/eval-summary.svg)
