@@ -155,7 +155,7 @@ def _ensure_python(runner: str, root: Path, steps: list[str]) -> None:
     steps.append(f'uv python install {PYTHON_VERSION} skipped; venv reuses a local 3.12 when present')
 
 
-def bootstrap(plugin_root: str | Path, *, python: str = 'auto') -> dict:
+def bootstrap(plugin_root: str | Path, *, python: str = 'auto', paper: bool = False) -> dict:
     """Create ``plugin_root/.venv`` and install requirements.txt.
 
     ``uv`` is preferred when present but is not required: with ``python='auto'``
@@ -167,6 +167,7 @@ def bootstrap(plugin_root: str | Path, *, python: str = 'auto') -> dict:
     Args:
         plugin_root: Plugin checkout containing ``requirements.txt``.
         python: ``'auto'``, ``'uv'``, or an explicit Python interpreter/name.
+        paper: also install ``requirements-paper.txt`` for the paper query path.
 
     Returns:
         ``{"python": <interpreter path>, "ok": bool, "detail": str}``. The
@@ -237,7 +238,26 @@ def bootstrap(plugin_root: str | Path, *, python: str = 'auto') -> dict:
     if code != 0:
         result['detail'] = f'{install_label} failed (exit {code}): {_tail(err)}'
         return result
-    steps.append('requirements installed')
+    steps.append('base requirements installed')
+    result['paper'] = False
+    if paper:
+        paper_requirements = root / 'requirements-paper.txt'
+        if not paper_requirements.is_file():
+            result['detail'] = f'missing {paper_requirements}'
+            return result
+        if use_uv:
+            code, _, err = _run([uv, 'pip', 'install', '--python', str(interpreter),
+                                 '-r', str(paper_requirements)], cwd=root)
+            label = 'uv pip install (paper)'
+        else:
+            code, _, err = _run([str(interpreter), '-m', 'pip', 'install',
+                                 '-r', str(paper_requirements)], cwd=root)
+            label = 'pip install (paper)'
+        if code != 0:
+            result['detail'] = f'{label} failed (exit {code}): {_tail(err)}'
+            return result
+        steps.append('paper requirements installed')
+        result['paper'] = True
     ok, detail = verify_interpreter(interpreter)
     steps.append(detail)
     tokenizer_ok, tokenizer_detail = seed_tokenizer(root, interpreter)

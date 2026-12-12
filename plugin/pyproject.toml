@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "seamem-plugin"
-version = "2.0.0"
+version = "2.1.0"
 description = "Evidence-first long-term memory for coding agents: past session transcripts recalled as original text with provenance."
 requires-python = ">=3.12"
 license = { text = "MIT" }

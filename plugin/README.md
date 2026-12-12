@@ -14,13 +14,15 @@ Adapted from Figure 3 of the [SeaMem paper](https://arxiv.org/html/2612.13756v1)
 (arXiv:2612.13756). The repository README has a concrete recall and the
 [native-vs-plugin measurement](../README.md#measured-effect).
 
-**v2.0 surface.** MCP tools are the default integration. One install command per
+**v2.1 surface.** MCP tools are the default integration. One install command per
 harness enables SeaMem for the current project. Fast recall makes zero model
-calls and stays local. Opt-in deep recall runs the engine's real construction and
-Planner over a configured OpenAI-compatible endpoint, or returns an explicit
-error when no endpoint is configured. Deep recall has been exercised against a
-fake Chat Completions backend only; no live endpoint has been validated in this
-repository.
+calls and stays local; it is structured BM25 over stored evidence, not paper
+execution. Opt-in deep recall runs the paper entry points (`seamem.py` /
+`runner.py`): 64k construction, baseline restore, `attach`, the Planner and the
+Reader; it returns the Reader answer plus original evidence and refs. It needs
+an OpenAI-compatible endpoint, and has been exercised against a fake Chat
+Completions backend only; no live endpoint or full MemoryAgentBench run has been
+validated here (the benchmark parquet inputs are not in the repository).
 
 **Platforms.** macOS, Linux and native Windows (PowerShell). Native Windows
 install/uninstall and the per-user Scheduled Task watcher are supported: use
@@ -177,7 +179,7 @@ The `seamem` server exposes four tools once the plugin is loaded:
 | Tool | Purpose |
 |---|---|
 | `seamem_search` | Fast structure-backed recall over past sessions, plus matching `seamem_remember` notes; original passages and a JSON trace. |
-| `seamem_recall_deep` | Opt-in Planner deep recall over a configured endpoint; returns original evidence + refs, or `deep_recall_unavailable`. |
+| `seamem_recall_deep` | Opt-in paper deep recall over a configured endpoint; returns the Reader answer plus original evidence and refs, or `deep_recall_unavailable`. |
 | `seamem_remember` | Store a durable note after credential redaction in the project's evidence store. |
 | `seamem_stats` | Session, record, note, shard and size counts. |
 
@@ -417,6 +419,19 @@ seamem-plugin deep --query "why did we replace redis with sqlite?" \
 root such as `https://api.example.com/v1`; the deep backend appends
 `/chat/completions` when the URL does not already end with it.
 
+The base install is minimal: the fast path and local shard builds use
+`plugin/requirements.txt`. Paper deep recall needs optional extras:
+
+```bash
+seamem-plugin bootstrap --paper
+# Windows: plugin\bin\seamem-run.cmd bootstrap --paper
+```
+
+This installs `plugin/requirements-paper.txt` (`nltk`, `rouge-score`,
+`editdistance`, `pandas`, `datasets`, `openai`, `httpx`, `dateutil`, `tqdm`).
+The fast path does not require them; without them deep recall returns a clear
+`deep_recall_unavailable`/bootstrap hint instead of silently degrading.
+
 Deep recall is implemented, but validation is limited: the tests drive it with a
 fake Chat Completions backend, and no live endpoint has been run in CI. Treat the
 first live endpoint run as unverified.
@@ -434,18 +449,17 @@ its own state rather than writing into the engine checkout.
 
 Still missing from the deep path, stated plainly:
 
-- It returns the Planner's evidence packet, not a synthesized answer: the Reader
-  (`FusionMemory.answer`) and answer verification are not exposed.
-- The description-conditioned `survey`/`group_bootstrap`/`catalog_delivery`
-  attach from `runner.attach` is not applied; descriptions are constructed and
-  persisted, but the base Planner reads exact units.
-- Memory reuse is per source set: any new stored record changes the memory key
-  and triggers a fresh construction.
-- Paper-specific `FusionConfig` flags (for example progressive control or query
-  contract bindings) stay at the engine defaults; override them with
-  `SEAMEM_DEEP_FUSION_CONFIG` when a reference descriptor enables them.
-- The upstream transport ledger/retry/accounting SQLite and judge/scoring layers
-  are replaced by the plugin's simpler usage ledger.
+- The paper path is explicitly wired: `MemoryCache.restore` → frozen
+  baseline/full profile → `seamem.attach` (survey, retrieval view, groups,
+  catalog delivery) → Planner (`adapter.query`) → Reader (`adapter.answer`).
+- The full 2,071-question MemoryAgentBench reproduction needs the four parquet
+  files (revision `7ea0669`); they are not in this repository, so
+  `prepared_questions` is 0. Offline and fake-backend paper checks pass.
+- No live provider or judge endpoint has been run here.
+- Memory reuse is still per source set: any new stored record changes the memory
+  key and triggers a fresh construction. Incremental construction is future work.
+- The paper CLI's HTTPS/`fcntl` transport and judge/scoring layer are not used by
+  the plugin adapter; the plugin keeps its own budgeted backend and usage ledger.
 
 ## Privacy and limits
 
@@ -456,8 +470,8 @@ Still missing from the deep path, stated plainly:
   disk until removed (a build does not garbage-collect them).
 - Deep recall is opt-in and configured only through `SEAMEM_DEEP_*`. Without an
   endpoint `seamem_recall_deep` returns an explicit error, never a fabricated
-  Planner answer. When configured it sends stored transcript text to that
-  endpoint and returns original evidence, not a generated answer.
+  answer. When configured it sends stored transcript text to that endpoint and
+  returns the paper Reader answer plus original evidence and refs.
 - No writes to `settings.json`, `AGENTS.md`, `CLAUDE.md`, `MEMORY.md` or
   `enabledPlugins`. The only Claude Code path written is the recorded, reversible
   `~/.claude/skills/seamem` symlink; Codex, DeepSeek and DSH changes are backed-up blocks.

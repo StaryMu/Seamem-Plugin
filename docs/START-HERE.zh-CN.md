@@ -51,7 +51,7 @@
 
 ### 工程检查
 
-本次 checkout 中的插件测试套件于 2026-12-12 运行了 374 个测试，跳过 11 个，结果为 `OK`。跳过是显式的 opt-in 或环境条件跳过，不是静默通过。
+本次 checkout 中的插件测试套件于 2026-12-12 运行了 376 个测试，跳过 11 个，结果为 `OK`。跳过是显式的 opt-in 或环境条件跳过，不是静默通过。
 
 - `plugin/tests/test_package_smoke.py` 启动真实的启动器 `plugin/bin/seamem-run mcp`，检查 MCP 握手、四个工具名和 JSON manifest。
 - `plugin/tests/test_integration.py` 驱动会话摄入、分片构建和结构化召回，然后断言返回了原句、且没有返回思考文本。渲染测试断言 `session=... ref=...` 头。
@@ -123,6 +123,7 @@
 
 - `PATH` 上的 Python 3.12+，以及用于远程一行命令的 `git`。`uv` 是可选的：有 uv 时安装器执行 `uv python install 3.12` 和 `uv venv`；没有 uv 时用 `python3 -m venv` 创建 `plugin/.venv`，再用 venv 自带的 pip 安装。两种方式都把依赖装进 `plugin/.venv`，不使用全局 Python 包。设置 `SEAMEM_INSTALL_UV=1` 会优先尝试 uv。
 - macOS、Linux 或原生 Windows（PowerShell）。Windows 上用 `plugin/get.ps1` 或 `plugin/install.ps1`；启动器是 `plugin\bin\seamem-run.cmd`，监听服务是当前用户的 Scheduled Task。不需要管理员权限，也不需要 WSL；WSL 仍是替代路径。CI 在 `windows-latest` 上运行 Windows 安全的单元子集和 `compileall`；Windows 手工冒烟（包括从 POSIX 命名的模板加载 hook/MCP）尚未执行。见 [windows.md](windows.md)。
+- 论文 deep recall 有可选依赖：执行 `seamem-plugin bootstrap --paper` 安装 `plugin/requirements-paper.txt`；fast 模式不需要。
 - 首次运行会下载引擎依赖和 `o200k` 分词器。之后快速路径完全本地。深度召回和代理是 opt-in，需要一个 OpenAI 兼容 endpoint。
 
 ### 每个 harness 一条命令

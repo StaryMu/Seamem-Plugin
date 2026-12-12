@@ -142,7 +142,9 @@ def load(force: bool = False) -> PaperModules:
         import seamem  # noqa: F401  (sets engine paths and the wire functions)
         import transport  # noqa: F401
     except Exception as error:  # pragma: no cover - environment-dependent
-        raise PaperRuntimeUnavailable(f'paper entry points failed to import: {error}') from error
+        raise PaperRuntimeUnavailable(
+            f'paper entry points failed to import: {error}; '
+            'run `seamem-plugin bootstrap --paper` to install the optional paper extras') from error
     if Path(seamem.__file__).resolve().parent != root:
         raise PaperRuntimeUnavailable(
             f'imported seamem from {seamem.__file__}, not from {root}; '

@@ -51,7 +51,7 @@ Only measured numbers are below. None is a leaderboard result, and none should b
 
 ### Engineering checks
 
-The plugin suite in this checkout ran 374 tests with 11 skipped, `OK`, on 2026-12-12. The skips are explicit opt-in or environment-condition skips, not silent passes.
+The plugin suite in this checkout ran 376 tests with 11 skipped, `OK`, on 2026-12-12. The skips are explicit opt-in or environment-condition skips, not silent passes.
 
 - `plugin/tests/test_package_smoke.py` starts the real launcher, `plugin/bin/seamem-run mcp`, and checks the MCP handshake, the four tool names and the JSON manifests.
 - `plugin/tests/test_integration.py` drives transcript ingest, shard build and structured recall, then asserts that the original sentence is returned and that thinking text is not. The render tests assert the `session=... ref=...` header.
@@ -129,6 +129,7 @@ The plugin is not a summarizer. It returns original text with `session=... ref=.
   subset and `compileall` on `windows-latest`; a manual Windows smoke test
   (including hook/MCP loading from the POSIX-named templates) is pending. See
   [windows.md](windows.md).
+- Paper deep recall has optional extras: run `seamem-plugin bootstrap --paper` to install `plugin/requirements-paper.txt`; the fast path does not need them.
 - The first run downloads the engine dependencies and the `o200k` tokenizer. The fast path is local after that. Deep recall and the proxy are opt-in and need an OpenAI-compatible endpoint.
 
 ### One command per harness

@@ -1,0 +1,12 @@
+# Optional paper-mode extras: seamem.py / runner.py / scoring / transport.
+# Install with: seamem-plugin bootstrap --paper
+openai==2.44.0
+httpx==0.28.1
+pandas==3.0.3
+nltk==3.9.4
+rouge-score==0.1.2
+python-dateutil==2.9.0.post0
+editdistance==0.8.1
+datasets==5.0.0
+python-dotenv==1.2.2
+tqdm==4.68.3

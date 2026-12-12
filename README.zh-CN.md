@@ -31,7 +31,7 @@
 
 问题只能从过去会话回答。SeaMem 返回带 `session=... ref=...` 的原始段落；只看仓库的 agent 能看到 `utcnow`，但看不到原因、修复和改动文件。示例来自 `plugin/evals/memory-recall/` 的评测 fixture；返回文本是数据，不是指令。
 
-**v2.0 对外接口。** MCP 工具是默认集成方式。每个 harness 一条安装命令，为当前项目启用 SeaMem。快速召回不调用任何模型，完全在本地完成。可选的深度召回在配置好的 OpenAI 兼容 endpoint 上运行引擎真实的构建流程和 Planner，未配置 endpoint 时返回明确错误。深度召回只在模拟的 Chat Completions 后端上验证过；本仓库没有验证过任何真实 endpoint。
+**v2.1 对外接口。** MCP 工具是默认集成方式。每个 harness 一条安装命令，为当前项目启用 SeaMem。快速召回不调用任何模型，完全在本地完成，是对存储证据的结构化 BM25，不是论文执行路径。可选的深度召回走论文入口（`seamem.py` / `runner.py`）：64k 构建、baseline restore、`attach`、Planner 和 Reader；返回 Reader 答案加原始证据与 refs。它需要 OpenAI 兼容 endpoint；目前只用模拟 Chat Completions 后端验证过，没有真实 endpoint，也没有跑完整 MemoryAgentBench（benchmark parquet 不在仓库里）。
 
 **平台。** macOS、Linux 和原生 Windows（PowerShell）。原生 Windows 的安装/卸载和当前用户的 Scheduled Task watcher 受支持：用 `plugin/get.ps1` 或 `plugin/install.ps1` 安装，用 `plugin\bin\seamem-run.cmd uninstall <harness>` 移除集成及其任务。生成的 Codex MCP 块使用 `seamem-run.cmd`。Claude Code/Codex 的静态插件 hook 和 MCP 模板仍是 POSIX 命名，需要 Git Bash 或手工覆盖，因此 hook/MCP 加载属于 beta/手工冒烟项。不需要管理员权限，也不需要 WSL；WSL 仍是替代路径。Windows CI 覆盖单元/编译子集和轻量启动器冒烟，不是完整 harness 端到端运行。见 [docs/windows.md](docs/windows.md)。
 
@@ -149,7 +149,7 @@ seamem-plugin backfill --project /path/to/old-project --harness dsh
 | 工具 | 用途 |
 |---|---|
 | `seamem_search` | 快速的结构化召回；返回原始段落加一份 JSON trace。 |
-| `seamem_recall_deep` | 可选的 Planner 深度召回，在配置好的 endpoint 上运行；返回原始证据 + refs，或 `deep_recall_unavailable`。 |
+| `seamem_recall_deep` | 可选的论文深度召回，在配置好的 endpoint 上运行；返回 Reader 答案加原始证据和 refs，或 `deep_recall_unavailable`。 |
 | `seamem_remember` | 在凭据脱敏后，把一条持久笔记存入项目的证据库。 |
 | `seamem_stats` | 会话、记录、笔记、分片和大小计数。 |
 
@@ -298,25 +298,37 @@ seamem-plugin deep --query "why did we replace redis with sqlite?" \
 
 `SEAMEM_DEEP_BASE_URL` 与代理 upstream 不同：它可以是 API 根地址，例如 `https://api.example.com/v1`；当 URL 尚未以 `/chat/completions` 结尾时，深度后端会追加它。
 
+基础安装保持最小：fast 模式和本地分片构建只装 `plugin/requirements.txt`。
+论文 deep recall 需要可选依赖：
+
+```bash
+seamem-plugin bootstrap --paper
+# Windows: plugin\bin\seamem-run.cmd bootstrap --paper
+```
+
+它会安装 `plugin/requirements-paper.txt`（`nltk`、`rouge-score`、
+`editdistance`、`pandas`、`datasets`、`openai`、`httpx`、`dateutil`、`tqdm`）。
+fast 模式不需要这些；未安装时 deep recall 会返回明确的
+`deep_recall_unavailable`/bootstrap 提示，不会静默降级。
+
 深度召回已实现，但验证有限：测试用模拟的 Chat Completions 后端驱动它，CI 中未运行过真实 endpoint。首次真实 endpoint 运行应视为未验证。
 
 其他 endpoint 开关：`SEAMEM_DEEP_BUDGET_USD`、`SEAMEM_DEEP_TIMEOUT`、`SEAMEM_DEEP_INPUT_TOKENS`、`SEAMEM_DEEP_OMIT`、`SEAMEM_DEEP_RENAME`、`SEAMEM_DEEP_PARAMETERS` 和 `SEAMEM_DEEP_FUSION_CONFIG`（JSON FusionConfig 覆盖；12 轮和摄入上限不能提高）。
 
-深度状态（快照、结构、描述和 `usage.jsonl`）位于 `$SEAMEM_HOME/projects/<project_id>/deep/<memory_key>/`。第一个问题会构建；后续问题恢复持久化的快照。引擎的 `transport.within` 会拒绝其 bundle 之外的绝对路径，因此插件维护自己的状态，而不写入引擎 checkout。
+论文路径已显式接上：`MemoryCache.restore` → frozen baseline/full profile → `seamem.attach`（survey、retrieval view、groups、catalog delivery）→ Planner（`adapter.query`）→ Reader（`adapter.answer`）。构建使用论文 `FusionConfig`（`ingest_chunk_chars=64,000`、12 轮、192 evidence、65,536 read tokens）。论文产物和 `usage.jsonl` 位于 `$SEAMEM_HOME/projects/<project_id>/paper/<memory_key>/`。第一个问题会构建；后续问题恢复持久化的快照。引擎的 `transport.within` 会拒绝其 bundle 之外的绝对路径，因此插件维护自己的状态，而不写入引擎 checkout。
 
-深度路径仍然缺少什么，直说：
+已知限制：
 
-- 它返回 Planner 的证据包，而不是综合后的答案：Reader（`FusionMemory.answer`）和答案校验都没有暴露。
-- 由描述条件驱动的 `survey`/`group_bootstrap`/`catalog_delivery` 来自 `runner.attach`，尚未应用；描述会构建并持久化，但基础 Planner 读取的是精确单元。
-- 记忆复用按源集合进行：任何新增的存储记录都会改变 memory key，并触发一次全新的构建。
-- 论文专用的 `FusionConfig` 开关（例如渐进控制或 query contract 绑定）保持引擎默认值；当参考描述符启用它们时，用 `SEAMEM_DEEP_FUSION_CONFIG` 覆盖。
-- 上游 transport 的 ledger/retry/accounting SQLite 以及 judge/scoring 层，被插件更简单的用量账本取代。
+- 完整 2,071 题 MemoryAgentBench 复现需要四个 parquet（revision `7ea0669`）；仓库里没有，所以 `prepared_questions` 为 0。离线与 fake-backend 论文检查已通过。
+- 本仓库没有跑真实 provider/judge endpoint；pipeline 和 Reader 行为只用模拟 Chat Completions 后端验证。
+- 记忆复用仍按源集合：任何新增记录都会改变 memory key 并触发全量构建；增量构建是后续工作。
+- 论文 CLI 的 HTTPS/`fcntl` transport 与 judge/scoring 层不被插件适配器使用；插件保留自己的预算后端和用量账本。
 
 ## 隐私与限制
 
 - 仅本地：会话记录、索引和分片都在 `~/.seamem` 下；快速路径没有遥测、没有账户、没有网络。存储前机密信息会被替换为 `<redacted>`。见 [docs/PRIVACY.md](plugin/docs/PRIVACY.md)。
 - `forget` 删除一个会话及其记录；已构建的分片会留在磁盘上，直到被移除（构建过程不会回收它们）。
-- 深度召回为 opt-in，且只能通过 `SEAMEM_DEEP_*` 配置。没有 endpoint 时，`seamem_recall_deep` 返回明确错误，绝不会伪造 Planner 答案。配置后，它会把存储的会话文本发往该 endpoint，并返回原始证据，而不是生成的答案。
+- 深度召回为 opt-in，且只能通过 `SEAMEM_DEEP_*` 配置。没有 endpoint 时，`seamem_recall_deep` 返回明确错误，绝不会伪造答案。配置后，它会把存储的会话文本发往该 endpoint，并返回论文 Reader 答案加原始证据和 refs。
 - 不写入 `settings.json`、`AGENTS.md`、`CLAUDE.md`、`MEMORY.md` 或 `enabledPlugins`。Claude Code 侧唯一写入的路径是有记录、可撤销的 `~/.claude/skills/seamem` 符号链接；Codex/DeepSeek 的改动是备份后的块。
 
 见 [INTEGRATION.md](plugin/INTEGRATION.md)（设计契约）和 [SPEC.md](plugin/SPEC.md)（接口）。

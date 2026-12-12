@@ -240,7 +240,7 @@ def cmd_proxy(args: argparse.Namespace) -> int:
 def cmd_bootstrap(args: argparse.Namespace) -> int:
     from . import bootstrap
 
-    result = bootstrap.bootstrap(PLUGIN_ROOT, python=args.python)
+    result = bootstrap.bootstrap(PLUGIN_ROOT, python=args.python, paper=args.paper)
     if not result.get('ok'):
         print(result.get('detail') or 'bootstrap failed', file=sys.stderr)
         return 1
@@ -423,6 +423,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     bootstrap = sub.add_parser('bootstrap', help='create the plugin virtualenv')
     bootstrap.add_argument('--python', default='auto')
+    bootstrap.add_argument('--paper', action='store_true', help='install optional paper-mode extras')
     bootstrap.set_defaults(func=cmd_bootstrap)
 
     forget = sub.add_parser('forget', parents=[common], help='delete one session and its records')
