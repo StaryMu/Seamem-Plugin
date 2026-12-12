@@ -15,13 +15,14 @@ Adapted from Figure 3 of the [SeaMem paper](https://arxiv.org/html/2612.13756v1)
 mode. The repository README has a concrete recall and the
 [native-vs-plugin measurement](../README.md#measured-effect).
 
-**v2.1 surface.** MCP tools are the default integration. One install command per
-harness enables SeaMem for the current project. Fast recall makes zero model
+**v2.2 surface.** MCP tools are the default integration. One install command per
+harness enables SeaMem for the current project. Retrieval is selectable per
+project: `paper`, `fast` (the default) or `off`. Fast recall makes zero model
 calls and stays local; it is structured BM25 over stored evidence, not paper
-execution. Opt-in deep recall runs the paper entry points (`seamem.py` /
-`runner.py`): 64k construction, baseline restore, `attach`, the Planner and the
-Reader; it returns the Reader answer plus original evidence and refs. It needs
-an OpenAI-compatible endpoint, and has been exercised against a fake Chat
+execution. Paper mode runs the paper entry points (`seamem.py` / `runner.py`):
+64k construction, baseline restore, `attach`, the Planner and the Reader; it
+returns the Reader answer plus original evidence and refs. It needs an
+OpenAI-compatible endpoint, and has been exercised against a fake Chat
 Completions backend only; no live endpoint or full MemoryAgentBench run has been
 validated here (the benchmark parquet inputs are not in the repository).
 
@@ -53,8 +54,9 @@ The agent reads the repository and runs the one-command installer for its harnes
 1. Detect the harness and OS, then run its one-command installer from the
    target project. On Windows use `plugin/install.ps1` (or `plugin/get.ps1`
    without a checkout).
-2. After install, ask the three onboarding questions: new projects default on
-   (yes), existing projects enable (default no), backfill selected history
+2. After install, ask for the retrieval mode first — Paper, Fast or Off, with
+   Fast recommended — then the three onboarding questions: new projects default
+   on (yes), existing projects enable (default no), backfill selected history
    (default no).
 3. Claude Code: reload the plugin (`/reload-plugins`) or restart Claude Code.
 4. Codex: remind the user to run `/hooks` once and trust the SeaMem entry,
@@ -138,26 +140,90 @@ restart of the desktop app. `seamem-plugin doctor` checks the result.
 `plugin\bin\seamem-run.cmd uninstall <harness>`, which also removes that
 harness's Scheduled Task and keeps the timestamped backups.
 
+### Install performance / slow-network (A100)
+
+- Verify an install with `seamem-plugin doctor` (or `doctor --json`). It is a
+  read-only check, about 0.06s, and does not run deep recall. Never use
+  `seamem-plugin deep` as an install smoke test.
+- `plugin/get.sh` bounds each network step: `SEAMEM_GIT_FETCH_TIMEOUT` (30s),
+  `SEAMEM_GIT_CLONE_TIMEOUT` (120s) and `SEAMEM_DOWNLOAD_TIMEOUT` (180s). A
+  failed fetch keeps an existing checkout unchanged; a failed clone falls back
+  to the tarball.
+- Offline and pre-fetched installs: `SEAMEM_OFFLINE=1` reuses an existing
+  `$SEAMEM_SRC` without any checkout network access, `SEAMEM_SKIP_UPDATE=1`
+  skips the fetch, and `SEAMEM_SRC` / `SEAMEM_REPO` / `SEAMEM_TARBALL_URL`
+  override the checkout path, git source and archive source.
+- `SEAMEM_BOOTSTRAP_TIMEOUT` overrides each bootstrap phase's timeout (defaults:
+  venv 300s, pip 600s, tokenizer 60s). An existing venv whose base imports work
+  skips pip; a tokenizer cache hit skips the download; installed paper extras
+  skip paper pip. A tokenizer network failure is a warning, not a failed
+  install.
+- Windows `plugin/get.ps1` mirrors this behavior. Its archive fallback is a zip,
+  so a `SEAMEM_TARBALL_URL` override on Windows must also be a zip.
+- Deep path: `SEAMEM_DEEP_MAX_SECONDS` is a soft deadline checked between
+  phases; it cannot interrupt an in-flight HTTP call.
+  `SEAMEM_DEEP_SCHEMA_RETRIES` defaults to 2. Construction defaults to 128
+  calls, and the input-token default and hard cap are both 272000. Full details:
+  [docs/DEEP-ROBUSTNESS.md](../docs/DEEP-ROBUSTNESS.md).
+- Endpoints that return gzip are handled automatically (gzip magic bytes or
+  `Content-Encoding`); no local patch is needed.
+- `SEAMEM_DEEP_*` only configures the endpoint; it does not switch the project
+  to `paper` mode. Run `seamem-plugin enable --mode paper` (or install with
+  `--mode paper`) to make `seamem_search` route to the paper deep path by
+  default. The default remains `fast`.
+
 ## After install: ask the user
 
 The installer enables the project it runs in. Immediately after it finishes,
-the agent should ask three questions, with these recommended defaults:
+the agent should ask for a retrieval mode and then three setup questions, with
+these recommended defaults:
 
-1. **New projects default on?** Recommended: **Yes**.
-2. **Enable existing projects?** Recommended: **No** — or select directories.
-3. **Backfill history for the selected old projects?** Recommended: **No**.
+1. **Retrieval mode?** Recommended: **Fast** — structured BM25, zero model
+   calls, no API token cost. **Paper** runs the paper Planner/Reader and spends
+   model tokens against an OpenAI-compatible endpoint. **Off** makes hooks
+   no-ops and makes every MCP tool refuse with `project_disabled` for this project.
+2. **New projects default on?** Recommended: **Yes**.
+3. **Enable existing projects?** Recommended: **No** — or select directories.
+4. **Backfill history for the selected old projects?** Recommended: **No**.
 
-If the user declines the current project, run
+Apply the mode with `seamem-plugin install <harness> --mode paper|fast|off`, or
+`seamem-plugin enable --mode paper|fast|off --project <dir>` on an existing
+project. If the user declines the current project, run
 `seamem-plugin disable --project <cwd>`. For selected old projects use
 `enable --project <dir>`; history is `backfill --project <dir>`.
+
+## Retrieval modes
+
+Each project stores one `mode` in its `config.json`: `paper`, `fast` or `off`.
+New installs and new projects default to `fast`.
+
+| Mode | Behavior | Model calls |
+|---|---|---|
+| `paper` | Runs the paper path: Planner and Reader through `seamem.py` / `runner.py`. `seamem_search` routes to this deep path; `UserPromptSubmit` injects a pointer only and adds no fast BM25 evidence. Needs `SEAMEM_DEEP_BASE_URL`, `SEAMEM_DEEP_API_KEY` and `SEAMEM_DEEP_MODEL`, plus the optional paper extras installed with `seamem-plugin bootstrap --paper`. | Yes; model tokens are spent. |
+| `fast` (default) | Structured BM25 over stored Owners and units, entirely local. `seamem_search` and the hooks use the BM25 path. It is not the paper algorithm. | 0 |
+| `off` | Hooks are no-ops and every MCP tool refuses with `project_disabled` for that project. Stored data stays on disk. | 0 |
+
+Set the mode at install time, or change it later without deleting data:
+
+```bash
+seamem-plugin install claude-code --mode paper   # or fast / off
+seamem-plugin enable --mode fast --project .     # or paper / off
+seamem-plugin disable --project .                # same as mode off
+```
+
+Paper mode cost, stated plainly: the paper's Table 2 reports 230.1M tokens over
+2,071 questions, about 111k tokens per question on average, against about 213k
+per question for the long-context baseline. That is the paper's measured
+average, not a guaranteed cost for any single question, and the full
+2,071-question reproduction has not been run in this repository.
 
 ## New-project default
 
 A fresh install writes `~/.seamem/settings.json` with
 `auto_enable_new_projects: true`. The first hook or MCP touch of a new project
-then creates its config with `enabled: true` at the `minimal` profile, so new
-projects start enabled without another install. Existing projects are not
-changed by the switch. Toggle it with:
+then creates its config with `enabled: true` at the `minimal` profile and the
+default `fast` mode, so new projects start enabled without another install.
+Existing projects are not changed by the switch. Toggle it with:
 
 ```bash
 seamem-plugin auto-enable status
@@ -179,7 +245,7 @@ The `seamem` server exposes four tools once the plugin is loaded:
 
 | Tool | Purpose |
 |---|---|
-| `seamem_search` | Fast structure-backed recall over past sessions, plus matching `seamem_remember` notes; original passages and a JSON trace. |
+| `seamem_search` | Structure-backed recall over past sessions, plus matching `seamem_remember` notes; original passages and a JSON trace. In `fast` mode it is local BM25; in `paper` mode it routes to the paper deep path; in `off` mode every MCP tool refuses with `project_disabled`. |
 | `seamem_recall_deep` | Opt-in paper deep recall over a configured endpoint; returns the Reader answer plus original evidence and refs, or `deep_recall_unavailable`. |
 | `seamem_remember` | Store a durable note after credential redaction in the project's evidence store. |
 | `seamem_stats` | Session, record, note, shard and size counts. |
@@ -212,7 +278,10 @@ tasks get nothing. Retrieval is pull-based through the `seamem_*` MCP tools;
 raise the profile to `standard` (SessionStart card + PreCompact anchor) or
 `full` (per-prompt evidence recall) only if you want automatic injection.
 
-`SEAMEM_DISABLED_HOOKS=session-start,stop` subtracts individual events.
+`SEAMEM_DISABLED_HOOKS=session-start,stop` subtracts individual events. Mode is
+separate from profile: `fast` mode keeps the profile's BM25 injection; in
+`paper` mode `UserPromptSubmit` injects the pointer only and never fast BM25
+evidence; in `off` mode every hook is a no-op.
 
 **claude-mem coexistence.** When `claude-mem@thedotmack` is enabled for the
 project or user, `standard` loses its injection surfaces: no SessionStart card
@@ -349,7 +418,8 @@ seamem-plugin install codex --print-agents-snippet
 seamem-plugin install codex --watch --apply     # background Codex ingest service
 seamem-plugin install codex --watch --dry-run   # print the service plan
 seamem-plugin bootstrap                         # venv + engine deps + tokenizer
-seamem-plugin enable | disable --project DIR [--dry-run]
+seamem-plugin enable --mode paper|fast|off --project DIR [--dry-run]
+seamem-plugin disable --project DIR [--dry-run]
 seamem-plugin install <harness> --dest DIR --project DIR
 ```
 
@@ -375,6 +445,10 @@ A reproducible native-vs-plugin memory test lives in
 
 ## How recall works
 
+Steps 1-4 describe `fast` mode, the default. In `paper` mode `seamem_search`
+routes to the Planner/Reader path in
+[Fidelity](#fidelity-fast-path-vs-deep-path) below; `off` disables search.
+
 1. A session becomes one shard: `SourceEvidence` -> 0-call ingest -> `Snapshot`
    -> `structure_owners.build()` -> `structure.json`.
 2. A query ranks Owner nodes (BM25 + recency + kind); with no usable cue the
@@ -388,9 +462,11 @@ A reproducible native-vs-plugin memory test lives in
 
 ## Fidelity: fast path vs deep path
 
-SeaMem is a paper implementation; this plugin exposes two honest levels.
+SeaMem is a paper implementation; this plugin exposes two honest levels. The
+fast path is `fast` mode (the default); the deep path is `paper` mode. `off`
+disables hooks and makes every MCP tool refuse with `project_disabled`.
 
-| Component | Fast path (`seamem_search`, hooks) | Deep path (`seamem-plugin deep`, `seamem_recall_deep`) |
+| Component | Fast path (`fast` mode; `seamem_search`, hooks) | Deep path (`paper` mode; `seamem-plugin deep`, `seamem_recall_deep`) |
 |---|---|---|
 | Source evidence | one `SourceEvidence` per session | same, one per stored session |
 | Construction | 0-call `FusionMemory.ingest` with no claims | real `FusionMemory.ingest`: observation windows to exact claims, relation proposals, Families |
@@ -402,6 +478,11 @@ SeaMem is a paper implementation; this plugin exposes two honest levels.
 | Input tokens | n/a | 272k per request |
 | Output | original units | `QueryPacket.evidence` as original text + refs |
 | USD | 0 | optional hard ceiling (`--budget-usd` plus real prices) |
+
+The paper's Table 2 reports 230.1M tokens over 2,071 questions in paper mode,
+about 111k tokens per question on average, against about 213k per question for
+the long-context baseline. These are measured averages, not a per-question
+guarantee, and the full reproduction has not been run here.
 
 Deep command:
 
@@ -443,7 +524,7 @@ Other endpoint knobs: `SEAMEM_DEEP_BUDGET_USD`, `SEAMEM_DEEP_TIMEOUT`,
 overrides; the 12-round and ingest caps cannot be raised).
 
 Deep state (snapshot, structure, descriptions and `usage.jsonl`) lives under
-`$SEAMEM_HOME/projects/<project_id>/deep/<memory_key>/`. The first question
+`$SEAMEM_HOME/projects/<project_id>/paper/<memory_key>/`. The first question
 constructs; later questions restore the persisted snapshot. The engine's
 `transport.within` refuses absolute paths outside its bundle, so the plugin keeps
 its own state rather than writing into the engine checkout.
@@ -469,10 +550,11 @@ Still missing from the deep path, stated plainly:
   before storage. See [docs/PRIVACY.md](docs/PRIVACY.md).
 - `forget` deletes one session and its records; already-built shards remain on
   disk until removed (a build does not garbage-collect them).
-- Deep recall is opt-in and configured only through `SEAMEM_DEEP_*`. Without an
-  endpoint `seamem_recall_deep` returns an explicit error, never a fabricated
-  answer. When configured it sends stored transcript text to that endpoint and
-  returns the paper Reader answer plus original evidence and refs.
+- Deep recall and `paper` mode are opt-in and configured only through
+  `SEAMEM_DEEP_*`. Without an endpoint `seamem_recall_deep` returns an explicit
+  error, never a fabricated answer. When configured they send stored transcript
+  text to that endpoint and return the paper Reader answer plus original
+  evidence and refs.
 - No writes to `settings.json`, `AGENTS.md`, `CLAUDE.md`, `MEMORY.md` or
   `enabledPlugins`. The only Claude Code path written is the recorded, reversible
   `~/.claude/skills/seamem` symlink; Codex, DeepSeek and DSH changes are backed-up blocks.

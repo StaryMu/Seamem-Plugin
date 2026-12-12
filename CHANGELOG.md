@@ -1,0 +1,27 @@
+# Changelog
+
+## 2.2.0 — 2026-12-12
+
+- Add three selectable per-project retrieval modes: `paper`, `fast` (default)
+  and `off`, stored as `mode` in the project `config.json`.
+- Add `--mode paper|fast|off` to `install` and `enable`; `disable` sets the
+  project to `off`.
+- In `paper` mode, route `seamem_search` to the paper Planner/Reader path and
+  keep hooks pointer-only, with no fast BM25 evidence; `fast` mode keeps BM25
+  search and injection; `off` makes hooks no-ops and makes every MCP tool
+  refuse with `project_disabled`.
+- Keep the base install minimal; paper extras stay optional behind
+  `seamem-plugin bootstrap --paper`.
+- Document the paper's measured cost: 230.1M tokens over 2,071 questions
+  (about 111k per question on average), not a per-question guarantee.
+- Bound installer network steps with git fetch/clone/download timeouts and a
+  tarball fallback; add `SEAMEM_OFFLINE`, `SEAMEM_SKIP_UPDATE`, `SEAMEM_SRC`,
+  `SEAMEM_REPO` and `SEAMEM_TARBALL_URL` controls.
+- Bound bootstrap phases with `SEAMEM_BOOTSTRAP_TIMEOUT` and skip redundant
+  work for an existing venv, a cached tokenizer and installed paper extras; a
+  tokenizer network failure is now a warning.
+- Handle gzip OpenAI-compatible responses in the deep path, add bounded spine
+  schema retries (`SEAMEM_DEEP_SCHEMA_RETRIES`) and a soft
+  `SEAMEM_DEEP_MAX_SECONDS` deadline.
+- Recommend `seamem-plugin doctor` as the install smoke test;
+  `seamem-plugin deep` is not an install check.

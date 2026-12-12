@@ -18,12 +18,14 @@ Neither Planner nor Reader is reimplemented here.
 from __future__ import annotations
 
 from collections import Counter
+import copy
 from dataclasses import asdict, dataclass, is_dataclass
 import hashlib
 import json
 import logging
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 from types import ModuleType
@@ -94,6 +96,101 @@ class PaperQuery:
     pipeline: tuple[str, ...]
 
 
+SCHEMA_RETRIES_ENV = 'SEAMEM_DEEP_SCHEMA_RETRIES'
+DEFAULT_SCHEMA_RETRIES = 2
+MAX_SCHEMA_RETRIES = 5
+_SPINE_KEYS = frozenset({'gist', 'entities'})
+_UNSAFE_NAME = re.compile(r'[^A-Za-z0-9._-]+')
+_SCHEMA_CORRECTION = (
+    'Your previous reply was rejected: {reason}. Reply with exactly one JSON object '
+    'and nothing else: no prose, no markdown fences, no explanation. The object must '
+    'have exactly the two keys "gist" (a nonempty string of at most 200 words) and '
+    '"entities" (a list of nonempty strings). Do not add any other keys.')
+
+
+def _schema_retries() -> int:
+    """Bounded schema retries from ``SEAMEM_DEEP_SCHEMA_RETRIES`` (default 2, range 0-5)."""
+    raw = (os.environ.get(SCHEMA_RETRIES_ENV) or '').strip()
+    if not raw:
+        return DEFAULT_SCHEMA_RETRIES
+    try:
+        value = int(raw)
+    except ValueError as error:
+        raise DeepConfigError(f'{SCHEMA_RETRIES_ENV} must be an integer, got {raw!r}') from error
+    return max(0, min(MAX_SCHEMA_RETRIES, value))
+
+
+_FENCE_OPEN = re.compile(r'^```[ \t]*(?:json(?!\w))?[ \t]*(?:\r?\n)?', re.IGNORECASE)
+
+
+def _strip_fences(text: str) -> str:
+    """Drop multi-line or single-line ``` / ```json fences and surrounding whitespace."""
+    cleaned = (text or '').strip()
+    if cleaned.startswith('```'):
+        cleaned = _FENCE_OPEN.sub('', cleaned, count=1).strip()
+    if cleaned.endswith('```'):
+        cleaned = cleaned[:-3].strip()
+    return cleaned
+
+
+def _canonical_json(text: str) -> str | None:
+    """Canonical JSON text when the reply is a JSON object, else ``None``."""
+    cleaned = _strip_fences(text)
+    try:
+        value = json.loads(cleaned)
+    except ValueError:
+        return None
+    if not isinstance(value, dict):
+        return None
+    try:
+        return json.dumps(value, ensure_ascii=False, allow_nan=False)
+    except ValueError:
+        return None
+
+
+def _spine_problem(text: str) -> tuple[str | None, str | None]:
+    """Return ``(canonical text, reason)``; exactly one of the two is ``None``."""
+    cleaned = _strip_fences(text)
+    try:
+        value = json.loads(cleaned)
+    except ValueError:
+        return None, 'response is not a JSON object'
+    if not isinstance(value, dict):
+        return None, 'response is not a JSON object'
+    keys = set(value)
+    if keys != _SPINE_KEYS:
+        missing = sorted(_SPINE_KEYS - keys)
+        extra = sorted(keys - _SPINE_KEYS)
+        detail = '; '.join(part for part in (
+            'missing ' + ', '.join(missing) if missing else '',
+            'extra ' + ', '.join(extra) if extra else '') if part)
+        return None, f'keys must be exactly gist and entities ({detail})'
+    gist, entities = value['gist'], value['entities']
+    if not isinstance(gist, str) or not gist.strip():
+        return None, 'gist must be a nonempty string'
+    if len(gist.split()) > 200:
+        return None, 'gist must be at most 200 words'
+    if not isinstance(entities, list) or not all(
+            isinstance(item, str) and item.strip() for item in entities):
+        return None, 'entities must be a list of nonempty strings'
+    return json.dumps(value, ensure_ascii=False, allow_nan=False), None
+
+
+def _is_spine_stage(logical: str) -> bool:
+    """``descriptions/<context>/<window>`` only; merge and field keep their own binder."""
+    parts = logical.split('/')
+    return len(parts) == 3 and parts[0] == 'descriptions' and all(parts[1:])
+
+
+def _stage_name(logical: str) -> str:
+    return str(logical.rsplit('/', 1)[-1])
+
+
+def _invalid_name(logical: str) -> str:
+    name = _UNSAFE_NAME.sub('_', logical).strip('._-')
+    return (name or 'response')[:120]
+
+
 class PaperCalls:
     """``runner.descriptions`` transport: raw assistant text through ChatBackend."""
 
@@ -102,13 +199,45 @@ class PaperCalls:
         self.backend = backend
         self.calls = 0
         self.logical: list[str] = []
+        self.schema_retries = 0
 
     def call(self, logical: str, request: Mapping[str, Any],
              profile: Mapping[str, Any]) -> str:
         del profile  # the request is already projected by transport.configured_request
-        self.calls += 1
-        self.logical.append(logical)
-        return self.backend.dispatch_raw(logical, dict(request), stage=str(logical.rsplit('/', 1)[-1]))
+        if not _is_spine_stage(logical):
+            self.calls += 1
+            self.logical.append(logical)
+            text = self.backend.dispatch_raw(logical, dict(request), stage=_stage_name(logical))
+            return _canonical_json(text) or _strip_fences(text)
+        retries = _schema_retries()
+        working = copy.deepcopy(dict(request))
+        reason = ''
+        for attempt in range(retries + 1):
+            if attempt:
+                self.schema_retries += 1
+                logger.warning('spine schema retry %d at %s: %s', attempt, logical, reason)
+                _append_schema_correction(working, reason)
+            self.calls += 1
+            self.logical.append(logical)
+            text = self.backend.dispatch_raw(logical, working, stage=_stage_name(logical))
+            canonical, reason = _spine_problem(text)
+            if canonical is not None:
+                return canonical
+        saved = self._save_invalid(logical, text, reason)
+        raise PaperConstructionError(
+            f'spine response rejected at {logical}: {reason}; raw response saved to {saved}')
+
+    def _save_invalid(self, logical: str, raw: str, reason: str) -> Path:
+        path = self.root.parent / 'invalid' / (_invalid_name(logical) + '.json')
+        _write_json(path, dict(stage=logical, reason=reason, raw_response=raw))
+        return path
+
+
+def _append_schema_correction(request: dict[str, Any], reason: str) -> None:
+    messages = request.get('messages')
+    if not isinstance(messages, list):
+        raise DeepConfigError('request shape lost its messages; refusing to retry')
+    messages.append({'role': 'user', 'content': _SCHEMA_CORRECTION.format(reason=reason)})
 
 
 def plugin_root() -> Path:
@@ -383,7 +512,7 @@ def _memory_key(modules: PaperModules, sources: Sequence[Mapping[str, Any]],
 
 
 def _description_summary(views: Mapping[str, Any], details: Mapping[str, Any],
-                         calls: int) -> dict[str, Any]:
+                         calls: int, schema_retries: int = 0) -> dict[str, Any]:
     gists = details.get('gists') or []
     unmatched = list(details.get('unmatched_position_handles') or [])
     return {
@@ -396,6 +525,7 @@ def _description_summary(views: Mapping[str, Any], details: Mapping[str, Any],
                               if row.get('structure_type') == 'ordered_section'),
         'unmatched_position_handles': unmatched,
         'calls': int(calls),
+        'schema_retries': int(schema_retries),
     }
 
 
@@ -403,7 +533,7 @@ def _construction_record(descriptor: Mapping[str, Any], snapshot: Mapping[str, A
                          artifact: Mapping[str, Any], views: Mapping[str, Any],
                          details: Mapping[str, Any], ingest: Mapping[str, Any],
                          memory_key: str, workdir: Path, mode: str, records: int,
-                         description_calls: int) -> dict[str, Any]:
+                         description_calls: int, schema_retries: int = 0) -> dict[str, Any]:
     return {
         'mode': mode, 'memory_key': memory_key, 'work_dir': str(workdir),
         'path': 'paper', 'records': int(records),
@@ -415,7 +545,8 @@ def _construction_record(descriptor: Mapping[str, Any], snapshot: Mapping[str, A
         'family_edges': int(ingest.get('family_edges') or 0),
         'structure_nodes': len(artifact.get('nodes') or {}),
         'structure_units': len(artifact.get('units') or ()),
-        'descriptions': _description_summary(views, details, description_calls),
+        'descriptions': _description_summary(views, details, description_calls,
+                                             schema_retries),
         'ingest': ingest_summary(ingest),
         'snapshot_hash': snapshot.get('snapshot_hash'),
         'fusion_config': dict(descriptor.get('config') or {}),
@@ -467,7 +598,8 @@ def _memory_from_files(modules: PaperModules, workdir: Path, context_id: str,
     record = _construction_record(
         descriptor, snapshot, artifact, views, details, ingest, context_id, workdir,
         'restored' if restored else 'built', int(receipt.get('records') or 0),
-        int(receipt.get('description_calls') or 0))
+        int(receipt.get('description_calls') or 0),
+        int(receipt.get('schema_retries') or 0))
     return PaperMemory(modules=modules, workdir=workdir, context=context,
                        descriptor_path=workdir / 'descriptor.json', profile=profile,
                        fusion_config=config, record=record, restored=restored)
@@ -568,7 +700,8 @@ def build(modules: PaperModules, records: Sequence[Record], *, state_dir: str | 
                      folder / 'descriptions.json', folder / 'construction-details.json'):
             files[path.relative_to(workdir).as_posix()] = _sha256_file(path)
         receipt = dict(memory_key=context_id, records=len(records),
-                       description_calls=calls.calls, files=files,
+                       description_calls=calls.calls, schema_retries=calls.schema_retries,
+                       files=files,
                        snapshot_hash=snapshot.snapshot_hash,
                        paper_code_version=_code_version(modules),
                        context=dict(ingest=memory.ingest_receipt))

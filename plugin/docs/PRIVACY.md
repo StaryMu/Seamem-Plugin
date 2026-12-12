@@ -15,8 +15,10 @@ and how to delete it.
 
 ## What leaves the machine
 
-- Nothing in the fast path. Recall, MCP tools and hooks make zero model calls and
-  no network requests.
+- Nothing in `fast` mode: recall, MCP tools and hooks make zero model calls and
+  no network requests. `paper` mode is opt-in and sends stored transcript text
+  to the OpenAI-compatible endpoint configured through `SEAMEM_DEEP_*`. `off`
+  mode makes no calls.
 - The local proxy is opt-in and only runs while you start it. It forwards to the
   upstream URL you pass; `Authorization` headers and request bodies are never
   logged. `SEAMEM_PROXY_INGEST=1` additionally stores redacted request/response

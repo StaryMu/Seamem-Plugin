@@ -241,6 +241,20 @@ class InjectionTests(ProxyTestCase):
                 self.assertEqual(got.read(), RESPONSE)
         self.assertEqual(self.upstream.requests[0]['raw'], raw)
 
+    def test_paper_mode_forwards_without_fast_evidence(self) -> None:
+        config.update(config.load(self.project), enabled=True, mode='paper')
+        raw = b'{"messages": [{"role": "user", "content": "why did we replace redis?"}]}'
+        with self.post(self.base_url, raw) as got:
+            self.assertEqual(got.read(), RESPONSE)
+        self.assertEqual(self.upstream.requests[0]['raw'], raw)
+
+    def test_off_mode_forwards_without_fast_evidence(self) -> None:
+        config.update(config.load(self.project), enabled=True, mode='off')
+        raw = b'{"messages": [{"role": "user", "content": "why did we replace redis?"}]}'
+        with self.post(self.base_url, raw) as got:
+            self.assertEqual(got.read(), RESPONSE)
+        self.assertEqual(self.upstream.requests[0]['raw'], raw)
+
     def test_explicit_state_injects_without_a_config(self) -> None:
         fresh = self.base / 'no-config-project'
         fresh.mkdir()

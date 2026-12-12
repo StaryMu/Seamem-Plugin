@@ -74,6 +74,26 @@ def read_config() -> tuple[config_module.Config | None, str | None]:
     return None, message
 
 
+def project_disabled_payload() -> str:
+    """Stable JSON error for a project where SeaMem is off."""
+    return json.dumps({'error': 'project_disabled',
+                       'detail': ('SeaMem is off for this project; run '
+                                  '`seamem-plugin enable --mode fast|paper`.')},
+                      ensure_ascii=False, indent=2)
+
+
+def _project_disabled() -> str | None:
+    """Kill-switch text for every MCP tool, or ``None`` when the project may run.
+
+    Uses the read-only config path, so an off project is rejected before any
+    handler imports shards/recall, opens the store or calls the deep endpoint.
+    """
+    cfg, _error = read_config()
+    if cfg is not None and (not cfg.enabled or cfg.mode == 'off'):
+        return project_disabled_payload()
+    return None
+
+
 def _clamp_int(value: Any, *, default: int, low: int, high: int) -> int:
     """Coerce an argument to an integer and clamp it into ``[low, high]``."""
     try:
@@ -242,6 +262,10 @@ def _seamem_search(arguments: Mapping[str, Any]) -> tuple[str, bool]:
     cfg, error = read_config()
     if cfg is None:
         return error or NOT_INITIALIZED, True
+    if not cfg.enabled or cfg.mode == 'off':
+        return project_disabled_payload(), True
+    if cfg.mode == 'paper':
+        return _seamem_recall_deep({'question': query, 'budget': min(cfg.budget_prompt, 50000)})
     try:
         shards_module = _sibling('shards')
         recall_module = _sibling('recall')
@@ -282,24 +306,38 @@ def _seamem_recall_deep(arguments: Mapping[str, Any]) -> tuple[str, bool]:
     question = str(arguments.get('question', '')).strip()
     if not question:
         raise ValueError('seamem_recall_deep needs a non-empty "question" argument')
+    cfg, error = read_config()
+    if cfg is None:
+        return error or NOT_INITIALIZED, True
+    if not cfg.enabled or cfg.mode == 'off':
+        return project_disabled_payload(), True
     budget = _clamp_int(arguments.get('budget', 8000), default=8000, low=500, high=50000)
     try:
         deep_recall = _sibling('deep_recall')
     except ImportError:
         deep_recall = None
     if deep_recall is None or not deep_recall.is_configured():
+        paper = cfg.mode == 'paper'
+        detail = ('Deep recall needs an OpenAI-compatible endpoint: set '
+                  'SEAMEM_DEEP_BASE_URL, SEAMEM_DEEP_API_KEY and SEAMEM_DEEP_MODEL. '
+                  'No Planner run was attempted and no answer was generated.')
+        if paper:
+            detail += (' This project is in paper mode, so there is no fast fallback: set the '
+                       'SEAMEM_DEEP_* variables or switch to `fast` with '
+                       '`seamem-plugin enable --mode fast`.')
+            configure = ('set SEAMEM_DEEP_BASE_URL, SEAMEM_DEEP_API_KEY and SEAMEM_DEEP_MODEL, '
+                         'or switch the project to fast with `seamem-plugin enable --mode fast`')
+        else:
+            detail += (' Use seamem_search for fast, structure-backed recall of original text.')
+            configure = ('set SEAMEM_DEEP_BASE_URL, SEAMEM_DEEP_API_KEY and '
+                         'SEAMEM_DEEP_MODEL to enable deep recall')
         payload = {
             'error': 'deep_recall_unavailable',
-            'detail': (
-                'Deep recall needs an OpenAI-compatible endpoint: set SEAMEM_DEEP_BASE_URL, SEAMEM_DEEP_API_KEY and SEAMEM_DEEP_MODEL. '
-                'No Planner run was attempted and no answer was generated. Use '
-                'seamem_search for fast, structure-backed recall of original text.'
-            ),
+            'detail': detail,
             'question': question,
             'budget': budget,
-            'available_tool': 'seamem_search',
-            'configure': ('set SEAMEM_DEEP_BASE_URL, SEAMEM_DEEP_API_KEY and '
-                          'SEAMEM_DEEP_MODEL to enable deep recall'),
+            'available_tool': None if paper else 'seamem_search',
+            'configure': configure,
         }
         return json.dumps(payload, ensure_ascii=False, indent=2), True
     budget_calls = _clamp_int(arguments.get('budget_calls', 40), default=40, low=1, high=40)
@@ -321,12 +359,16 @@ def _seamem_recall_deep(arguments: Mapping[str, Any]) -> tuple[str, bool]:
 
 
 def _seamem_remember(arguments: Mapping[str, Any]) -> tuple[str, bool]:
-    """Persist one manual note and return its row id."""
+    """Persist one manual note in an initialized, enabled project."""
     text = str(arguments.get('text', '')).strip()
     if not text:
         raise ValueError('seamem_remember needs a non-empty "text" argument')
     tags = str(arguments.get('tags', '') or '')
-    cfg = config_module.find_or_enable(project_root()) or config_module.load(project_root())
+    cfg, error = read_config()
+    if cfg is None:
+        return error or NOT_INITIALIZED, True
+    if not cfg.enabled or cfg.mode == 'off':
+        return project_disabled_payload(), True
     with Store(cfg.db_path) as store:
         memory_id = store.remember(text, tags)
     payload = {'id': memory_id, 'stored': True, 'tags': tags, 'state_dir': cfg.state_dir}
@@ -342,6 +384,7 @@ def _seamem_stats(_arguments: Mapping[str, Any]) -> tuple[str, bool]:
         stats = store.stats()
     payload: dict[str, Any] = {
         'harness': cfg.harness,
+        'mode': cfg.mode,
         'project_root': cfg.project_root,
         'state_dir': cfg.state_dir,
         **stats,
@@ -398,6 +441,9 @@ def _tools_call(params: Mapping[str, Any]) -> dict[str, Any]:
     arguments = params.get('arguments') or {}
     if not isinstance(arguments, Mapping):
         raise ProtocolError(-32602, 'tool arguments must be a JSON object')
+    disabled = _project_disabled()
+    if disabled is not None:
+        return {'content': [{'type': 'text', 'text': disabled}], 'isError': True}
     error = _missing_project(name, arguments)
     if error is not None:
         return {'content': [{'type': 'text', 'text': error}], 'isError': True}

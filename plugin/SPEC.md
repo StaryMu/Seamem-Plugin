@@ -34,7 +34,7 @@ projects/<project_id>/shards/<harness>/<session_id>/<epoch>/{manifest,snapshot,s
 projects/<project_id>/state.json            # hook dedupe / anchors
 projects/<project_id>/remember.jsonl        # manual notes
 projects/<project_id>/logs/hooks.log        # hook diagnostics
-projects/<project_id>/deep/<memory_key>/     # opt-in deep recall state + usage.jsonl
+projects/<project_id>/paper/<memory_key>/    # opt-in deep recall state + usage.jsonl
 ```
 
 `epoch = sha256(raw_text)[:16]`. One shard = one session snapshot.
@@ -43,7 +43,7 @@ projects/<project_id>/deep/<memory_key>/     # opt-in deep recall state + usage.
 `Config` fields: `project_root`, `state_dir`, `harness`, `budget_prompt=6000`,
 `budget_session=2000`, `max_items=8`, `max_scan=20000`, `min_prompt_chars=6`,
 `retention_days`, `redact`, `ingest_on_stop`, `enabled=False`,
-`hook_profile='minimal'`.
+`hook_profile='minimal'`, `mode='fast'` (`paper`, `fast` or `off`).
 
 ## Module contracts
 
@@ -121,11 +121,19 @@ def handle_message(message: Any) -> dict | None
 - Tools: `seamem_search(query,k)`,
   `seamem_recall_deep(question,budget,budget_calls,budget_usd)`,
   `seamem_remember(text,tags)`, `seamem_stats()`.
-- `read_config` uses `config.find(project_root())` and never creates state.
-  `_tools_call` runs this check for the read-only tools `seamem_search`,
-  `seamem_recall_deep` and `seamem_stats` and returns a `project not
-  initialized` error before invoking the handler; `seamem_remember` calls
-  `config.load` and creates the project store on first use.
+- `off` is a full kill switch: `_tools_call` returns `project_disabled` for
+  every tool. Otherwise `seamem_search` follows the project `mode`: `fast` uses
+  structure-backed recall and `paper` routes to `seamem_recall_deep`.
+- `read_config` uses `config.find_or_enable(project_root())`; with the global
+  auto-enable switch on, a new project is created enabled, otherwise it
+  returns `project not initialized`.
+  `_tools_call` first enforces the kill switch: when the project config is
+  disabled or has `mode='off'`, every registered tool returns
+  `project_disabled` before any handler imports shards/recall, opens the store
+  or calls the deep endpoint. It then checks the read-only tools
+  `seamem_search`, `seamem_recall_deep` and `seamem_stats` for a `project not
+  initialized` error; `seamem_remember` calls `config.load` and creates the
+  project store on first use when the project is enabled.
 - `seamem_recall_deep` is implemented and opt-in: with
   `SEAMEM_DEEP_BASE_URL` / `SEAMEM_DEEP_API_KEY` / `SEAMEM_DEEP_MODEL` set it
   delegates to `deep_recall.recall`; without them it returns a JSON error
@@ -150,7 +158,7 @@ def handle_message(message: Any) -> dict | None
 def install(harness: str, *, dest: str | None = None, apply: bool = False,
             no_apply: bool = False, project: str | None = None,
             dry_run: bool = False, config: str | None = None,
-            watch: bool = False) -> dict
+            watch: bool = False, mode: str | None = None) -> dict
 def agents_snippet(project: str | None = None, root: Path | None = None) -> str
 ```
 
@@ -163,6 +171,8 @@ default; `no_apply=True` is the `--no-apply` opt-out (sandbox only) and
 `install codex --watch --apply` also loads the background watch service.
 `watch=True` is Codex-only: without `apply` it writes the service definition
 under `--dest` (sandbox); with `apply` it writes and loads the live service.
+`mode` is `paper`, `fast` or `off`; when omitted, an enabled project keeps its
+current non-`off` mode and everything else defaults to `fast`.
 
 # lifecycle.py
 STATE_FILE = 'install-state.json'
@@ -274,7 +284,7 @@ def recall(question: str, *, project: str | Path | None = None,
 - Hard caps: 40 model calls per question, 12 Planner rounds, 272k input tokens,
   plus optional `budget_usd`; construction is capped separately by
   `max_construction_calls` (default 128). State and `usage.jsonl` live under
-  `$SEAMEM_HOME/projects/<project_id>/deep/<memory_key>/`.
+  `$SEAMEM_HOME/projects/<project_id>/paper/<memory_key>/`.
 - Validation status: tests install a fake `ChatBackend.default_sender`; the live
   test is opt-in (`SEAMEM_DEEP_LIVE=1` plus endpoint env) and is not run in CI.
   No live endpoint has been validated in this repository.
@@ -393,9 +403,9 @@ seamem-plugin watch --harness codex [--interval 5] [--once]
 seamem-plugin build [--session ID|--all] [--force]
 seamem-plugin recall --query Q [--budget N] [--items K] [--json]
 seamem-plugin stats [--json]
-seamem-plugin install claude-code
-seamem-plugin install codex [--watch | --no-watch] [--apply]
-seamem-plugin install deepseek --config PATH
+seamem-plugin install claude-code [--mode paper|fast|off]
+seamem-plugin install codex [--watch | --no-watch] [--apply] [--mode paper|fast|off]
+seamem-plugin install deepseek --config PATH [--mode paper|fast|off]
 seamem-plugin uninstall [harness] [--dry-run] [--purge-state]
 seamem-plugin doctor [--json]
 seamem-plugin proxy --upstream https://host/v1/chat/completions [--port 8765] [--no-inject]
@@ -403,7 +413,8 @@ seamem-plugin proxy --upstream https://host/v1/chat/completions [--port 8765] [-
 seamem-plugin install <harness> --dry-run | --no-apply | --apply
 seamem-plugin install <harness> --dest DIR --project DIR
 seamem-plugin install codex --print-agents-snippet
-seamem-plugin enable|disable [--project DIR] [--dry-run]
+seamem-plugin enable [--project DIR] [--mode paper|fast|off] [--dry-run]
+seamem-plugin disable [--project DIR] [--dry-run]
 seamem-plugin bootstrap [--python uv]
 seamem-plugin forget --session ID
 seamem-plugin init

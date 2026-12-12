@@ -28,6 +28,7 @@ The paper code builds and queries memory on MemoryAgentBench. It does not instal
 - a plugin shell for Claude Code (hooks, MCP server, `recall` skill, one-command installer) and thin adapters for Claude Code, Codex, DeepSeek and DeepSeek Harness (DSH), each writing only a recorded, reversible integration;
 - four MCP tools as the default surface: `seamem_search`, `seamem_recall_deep`, `seamem_remember`, `seamem_stats`;
 - opt-in hooks with profiles (`off`, `minimal`, `standard`, `full`), a per-project opt-in, and inert behavior in every project not installed;
+- three selectable retrieval modes per project: `paper` (the paper Planner/Reader path), `fast` (the default; local structured BM25) and `off` (hooks are no-ops; every MCP tool refuses with `project_disabled`);
 - a 0-model-call fast path: transcript ingest, 0-call `FusionMemory.ingest` with no claims, `structure_owners.build()`, then BM25 over Owner nodes with recency and kind weights;
 - an opt-in deep path that runs the engine's real construction and Planner with hard caps (40 calls per question, 12 Planner rounds, 272k input tokens) and an optional USD ceiling;
 - an eval fixture and scorer in `plugin/evals/memory-recall/`.
@@ -43,7 +44,7 @@ The paper code builds and queries memory on MemoryAgentBench. It does not instal
 | New docs | none | `docs/START-HERE.md`, `docs/PAPERS.md` |
 | Third-party code | `engine/vendor/mab*` (MIT, see `licenses/`) | not ours |
 
-Two limits follow. The fast path is not the paper's full pipeline: it skips generated descriptions, Families and the Planner. The deep path does run the real construction and Planner, but it returns the Planner's evidence packet, not a synthesized answer, and it has been tested against a fake Chat Completions backend only. No live endpoint has been validated here.
+Two limits follow. `fast` mode is not the paper's full pipeline: it skips generated descriptions, Families and the Planner. `paper` mode does run the real construction and Planner, and returns the Reader answer plus original evidence and refs, but it has been tested against a fake Chat Completions backend only. No live endpoint has been validated here, and the full MemoryAgentBench reproduction has not been run.
 
 ## 2. How good are the results
 
@@ -97,6 +98,27 @@ A pelican-SVG prompt has no dependence on past sessions, so memory cannot improv
 
 Install enables the current project at the `minimal` profile and turns on the global auto-enable switch, so a new project opts in on its first hook/MCP touch. `seamem-plugin auto-enable off` keeps new projects inert until they are installed or enabled explicitly.
 
+### Retrieval modes
+
+v2.2 adds three selectable modes, stored per project as `mode` in `config.json`.
+New installs and new projects default to `fast`.
+
+| Mode | What runs | Model calls |
+|---|---|---|
+| `paper` | The paper Planner/Reader path (`seamem.py` / `runner.py`). `seamem_search` routes there; `UserPromptSubmit` injects a pointer only. Needs `SEAMEM_DEEP_*` and `bootstrap --paper`. | Yes |
+| `fast` (default) | Structured BM25 over stored Owners and units, local; this is what the profile table below describes. | 0 |
+| `off` | Hooks are no-ops and every MCP tool refuses with `project_disabled` for that project. | 0 |
+
+```bash
+seamem-plugin install claude-code --mode paper   # or fast / off
+seamem-plugin enable --mode fast --project .     # or paper / off
+seamem-plugin disable --project .                # same as mode off
+```
+
+In the paper's Table 2, paper mode used 230.1M tokens over 2,071 questions (about
+111k per question on average); the long-context baseline used about 213k per
+question. These are measured averages, not a per-question guarantee.
+
 | Profile | SessionStart card | Per-prompt | Stop ingest | PreCompact anchor |
 |---|---|---|---|---|
 | `off` | no | no | no | no |
@@ -115,7 +137,7 @@ Concrete before and after:
 
 Reversibility is part of the design. `seamem-plugin uninstall <harness>` removes only ledger-recorded items and keeps backups. Tests assert the Codex config and the DSH YAML patch return to their original bytes, the Claude Code skill symlink is removed, and `AGENTS.md` is never written. There are no writes to `settings.json`, `CLAUDE.md`, `MEMORY.md` or `enabledPlugins`.
 
-The plugin is not a summarizer. It returns original text with `session=... ref=...` provenance, and it returns nothing when the memory is irrelevant. It does not invent a memory, and the deep path returns the Planner's evidence packet rather than a generated answer.
+The plugin is not a summarizer. It returns original text with `session=... ref=...` provenance, and it returns nothing when the memory is irrelevant. It does not invent a memory; `paper` mode returns the Reader answer plus original evidence and refs, built only from admitted records.
 
 ## 4. How do I use it
 
@@ -129,7 +151,7 @@ The plugin is not a summarizer. It returns original text with `session=... ref=.
   subset and `compileall` on `windows-latest`; a manual Windows smoke test
   (including hook/MCP loading from the POSIX-named templates) is pending. See
   [windows.md](windows.md).
-- Paper deep recall has optional extras: run `seamem-plugin bootstrap --paper` to install `plugin/requirements-paper.txt`; the fast path does not need them.
+- `paper` mode and deep recall have optional extras: run `seamem-plugin bootstrap --paper` to install `plugin/requirements-paper.txt`; `fast` mode does not need them.
 - The first run downloads the engine dependencies and the `o200k` tokenizer. The fast path is local after that. Deep recall and the proxy are opt-in and need an OpenAI-compatible endpoint.
 
 ### One command per harness
@@ -175,18 +197,50 @@ Restart the harness afterwards: Claude Code uses `/reload-plugins` (or a restart
 
 `install dsh --watch --apply --project <dsh-workspace>` installs `@seamem/dsh-plugin` into the desktop profile and writes managed MCP and Cordis plugin entries. The plugin listens on `agent/pre-step`, runs `seamem-run recall` and appends the `<seamem-memory>` block through `createUserMessage`; the watcher (same service shape as Codex, harness-specific hash; a per-user Scheduled Task on Windows) polls `<DSH_HOME>/sessions/**/session.v4.jsonl.zstd` for capture. `--max-builds` caps concurrent builds (default 2). MCP is a separate protocol from DSH's model provider, so no proxy rewrite is needed. Restart DSH after install.
 
+### Install performance / slow-network (A100)
+
+- Verify an install with `seamem-plugin doctor` (or `doctor --json`). It is a
+  read-only check, about 0.06s, and does not run deep recall. Never use
+  `seamem-plugin deep` as an install smoke test.
+- `plugin/get.sh` bounds each network step: `SEAMEM_GIT_FETCH_TIMEOUT` (30s),
+  `SEAMEM_GIT_CLONE_TIMEOUT` (120s) and `SEAMEM_DOWNLOAD_TIMEOUT` (180s). A
+  failed fetch keeps an existing checkout unchanged; a failed clone falls back
+  to the tarball.
+- Offline and pre-fetched installs: `SEAMEM_OFFLINE=1` reuses an existing
+  `$SEAMEM_SRC` without any checkout network access, `SEAMEM_SKIP_UPDATE=1`
+  skips the fetch, and `SEAMEM_SRC` / `SEAMEM_REPO` / `SEAMEM_TARBALL_URL`
+  override the checkout path, git source and archive source.
+- `SEAMEM_BOOTSTRAP_TIMEOUT` overrides each bootstrap phase's timeout (defaults:
+  venv 300s, pip 600s, tokenizer 60s). An existing venv whose base imports work
+  skips pip; a tokenizer cache hit skips the download; installed paper extras
+  skip paper pip. A tokenizer network failure is a warning, not a failed
+  install.
+- Windows `plugin/get.ps1` mirrors this behavior. Its archive fallback is a zip,
+  so a `SEAMEM_TARBALL_URL` override on Windows must also be a zip.
+- Deep path: `SEAMEM_DEEP_MAX_SECONDS` is a soft deadline checked between
+  phases; it cannot interrupt an in-flight HTTP call.
+  `SEAMEM_DEEP_SCHEMA_RETRIES` defaults to 2. Construction defaults to 128
+  calls, and the input-token default and hard cap are both 272000. Full details:
+  [docs/DEEP-ROBUSTNESS.md](DEEP-ROBUSTNESS.md).
+- Endpoints that return gzip are handled automatically (gzip magic bytes or
+  `Content-Encoding`); no local patch is needed.
+- `SEAMEM_DEEP_*` only configures the endpoint; it does not switch the project
+  to `paper` mode. Run `seamem-plugin enable --mode paper` (or install with
+  `--mode paper`) to make `seamem_search` route to the paper deep path by
+  default. The default remains `fast`.
+
 ### Tools and lifecycle
 
 | Tool | Purpose |
 |---|---|
-| `seamem_search` | Fast structure-backed recall; original passages plus a JSON trace. 0 model calls. |
+| `seamem_search` | Structure-backed recall; original passages plus a JSON trace. In `fast` mode it is local BM25 with 0 model calls; in `paper` mode it routes to the paper deep path; in `off` mode every MCP tool refuses with `project_disabled`. |
 | `seamem_recall_deep` | Opt-in Planner deep recall over a configured endpoint; returns evidence and refs, or `deep_recall_unavailable`. |
 | `seamem_remember` | Store a durable note after credential redaction in the project's evidence store. |
 | `seamem_stats` | Session, record, note, shard and size counts. |
 
 `seamem-plugin doctor [--harness dsh]` checks the install and reports the DSH patch path. `seamem-plugin uninstall <harness>` is the one-command undo and also stops and removes that harness's watch service (including its Windows Scheduled Task) while keeping backups. On Windows run `plugin\bin\seamem-run.cmd uninstall <harness>`. `seamem-plugin install <harness> --dry-run` prints the exact plan and writes nothing.
 
-Deep recall is configured only through `SEAMEM_DEEP_BASE_URL`, `SEAMEM_DEEP_API_KEY` and `SEAMEM_DEEP_MODEL`, with optional budget flags (`--budget-calls`, `--budget-usd`). It has been tested with a fake backend only. Without an endpoint it returns an explicit error, never a fabricated answer.
+Deep recall and `paper` mode are configured only through `SEAMEM_DEEP_BASE_URL`, `SEAMEM_DEEP_API_KEY` and `SEAMEM_DEEP_MODEL`, with optional budget flags (`--budget-calls`, `--budget-usd`). They have been tested with a fake backend only. Without an endpoint `seamem_recall_deep` returns an explicit error, never a fabricated answer.
 
 ### Privacy
 

@@ -15,7 +15,7 @@ import subprocess
 from typing import Any
 
 from . import bootstrap, lifecycle, platform_commands, service
-from .config import (ensure_global_defaults, ensure_private_dir, first_table_index,
+from .config import (MODES, ensure_global_defaults, ensure_private_dir, first_table_index,
                      insert_toplevel_block, json_indent, strip_block)
 from .dsh_install import dsh_config_path, install_dsh  # noqa: F401  (re-exported)
 from .lifecycle import (InstallPlan, absolute, normalize, plugin_version,
@@ -61,29 +61,56 @@ def _has_tokenizer(root: Path) -> bool:
         return False
 
 
-def _ensure_environment(root: Path, plan: InstallPlan, dry_run: bool, name: str) -> bool:
-    """Create the venv, engine deps and o200k tokenizer when any is missing."""
-    if bootstrap.venv_python(root).is_file() and _has_tokenizer(root):
+def _ensure_environment(root: Path, plan: InstallPlan, dry_run: bool, name: str,
+                        paper: bool = False) -> bool:
+    """Create the venv, engine deps, optional paper extras and tokenizer."""
+    if bootstrap.venv_python(root).is_file() and _has_tokenizer(root) and not paper:
         return False
     if dry_run:
         plan.action(root / '.venv', 'environment', 'bootstrap', applied=True)
         return True
-    result = bootstrap.bootstrap(root, python='auto')
+    result = bootstrap.bootstrap(root, python='auto', paper=paper)
     if not result.get('ok'):
         raise RuntimeError(' '.join(str(result.get('detail', '')).split()) or f'environment setup failed for {name}')
     return True
 
 
+def _resolve_mode(project: str | None, harness: str, requested: str | None) -> str:
+    """Requested mode, else an enabled project's current mode, else fast.
+
+    Read-only: uses :func:`config.find` so a dry run never creates state.
+    ``harness`` is kept for callers that already know the target name.
+    """
+    from . import config
+
+    if requested is not None:
+        return requested
+    try:
+        current = config.find(project)
+    except (OSError, ValueError):
+        return 'fast'
+    if current is not None and current.enabled and current.mode in config.MODES \
+            and current.mode != 'off':
+        return current.mode
+    return 'fast'
+
+
 def _enable_project(project: str | None, plan: InstallPlan, dry_run: bool,
-                    harness: str = 'claude-code') -> str:
+                    harness: str = 'claude-code', mode: str = 'fast') -> str | None:
+    """Write the project config and return its root, or ``None`` when ``mode='off'``.
+
+    ``off`` is a full kill switch: the config is still persisted (so a later
+    ``enable`` can reuse the project state) but the caller must not report the
+    project as enabled.
+    """
     from . import config
 
     root = Path(project or os.environ.get('SEAMEM_PROJECT') or os.getcwd()).expanduser().resolve()
     target = Path(config.state_dir_for(root)) / 'config.json'
     plan.action(target, 'project-config', 'update' if target.exists() else 'create', applied=True)
     if not dry_run:
-        config.update(config.load(str(root)), enabled=True, harness=harness)
-    return str(root)
+        config.update(config.load(str(root)), enabled=mode != 'off', harness=harness, mode=mode)
+    return None if mode == 'off' else str(root)
 
 
 def _refuse_protected(path: Path) -> None:
@@ -422,7 +449,8 @@ def _summary(name: str, changed: str, live: bool, watch: dict[str, Any] | None =
 
 def install(harness: str, *, dest: str | None = None, apply: bool = False,
             no_apply: bool = False, project: str | None = None, dry_run: bool = False,
-            config: str | None = None, watch: bool = False) -> dict[str, Any]:
+            config: str | None = None, watch: bool = False,
+            mode: str | None = None) -> dict[str, Any]:
     """One-shot install: environment, live integration, project enable, summary.
 
     ``apply`` is a back-compat alias (live is default); ``no_apply`` is sandbox-only.
@@ -436,14 +464,18 @@ def install(harness: str, *, dest: str | None = None, apply: bool = False,
         _refuse_protected(Path(absolute(config)))
     if watch and name not in ('codex', 'dsh'):
         raise ValueError('--watch is supported for codex and dsh')
+    requested_mode = mode.lower() if mode else None
+    if requested_mode is not None and requested_mode not in MODES:
+        raise ValueError('mode must be paper, fast or off')
     root = plugin_root()
+    resolved_mode = _resolve_mode(project, name, requested_mode)
     live = not no_apply
     target = Path(dest).expanduser() if dest is not None else default_dest(name)
     version = plugin_version(root)
     if not dry_run:
         lifecycle.load()  # fail fast on a corrupt ledger before any write
     plan, notes = InstallPlan(name, version, dry_run), []
-    bootstrapped = live and _ensure_environment(root, plan, dry_run, name)
+    bootstrapped = live and _ensure_environment(root, plan, dry_run, name, resolved_mode == 'paper')
     if live and not dry_run:
         pointer = state_home() / 'plugin-root'
         ensure_private_dir(pointer.parent)
@@ -470,20 +502,37 @@ def install(harness: str, *, dest: str | None = None, apply: bool = False,
         if live:
             run = platform_commands.quote(platform_commands.launcher_path(root))
             changed += f'; run: {run} proxy --upstream {DEFAULT_UPSTREAM} --port 8765'
-    enabled = _enable_project(project, plan, dry_run, name) if live else None
-    changed += f'; project enabled: {enabled}' if enabled else ''
+    enabled = _enable_project(project, plan, dry_run, name, resolved_mode) if live else None
+    if resolved_mode == 'off':
+        notes.append('project disabled: mode=off; SeaMem hooks and MCP tools refuse with '
+                     'project_disabled' if live
+                     else 'mode=off requested; project left unchanged (sandbox)')
+    elif enabled:
+        changed += f'; project enabled: {enabled}'
     changed = f'environment ready; {changed}' if bootstrapped else changed
     service_result = None
-    if watch:
+    if watch and resolved_mode == 'off':
+        if live:
+            notes.append('watch skipped: project is off')
+    elif watch:
         service_result = service.install_for_project(
             enabled or project or os.getcwd(), root, harness=name,
             apply=bool(live and apply), dry_run=dry_run, dest=target)
     if not dry_run:
         lifecycle.record(plan.items, plugin_version=version)
     summary = _summary(name, changed, live, service_result, root)
+    if resolved_mode == 'off':
+        if live:
+            summary.append('project disabled: mode=off; SeaMem hooks and MCP tools refuse with '
+                           'project_disabled')
+            if watch:
+                summary.append('watch skipped: project is off')
+        else:
+            summary.append('mode=off requested; project left unchanged (sandbox)')
     logger.info('install %s (%s): %s', name, 'live' if live else 'sandbox', summary[0])
     return {'harness': name, 'applied': bool(live and not dry_run), 'dry_run': bool(dry_run),
             'live': live, 'dest': str(target), 'plugin_root': str(root), 'project': enabled,
+            'mode': resolved_mode,
             'paths': [{'path': item.path, 'role': item.role, 'applied': item.applied}
                       for item in plan.items],
             'written': [] if dry_run else [item.path for item in plan.items],

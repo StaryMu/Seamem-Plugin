@@ -13,8 +13,10 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, fields, replace
 import hashlib
 import json
+import logging
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -24,6 +26,7 @@ SETTINGS_FILE = 'settings.json'
 _HARNESS_DIRS = ('.claude', '.codex', '.deepseek', '.codewhale')
 HOOK_EVENTS = ('session-start', 'user-prompt-submit', 'stop', 'pre-compact')
 HOOK_PROFILES = ('off', 'minimal', 'standard', 'full')
+MODES = ('paper', 'fast', 'off')
 PROFILE_EVENTS: dict[str, frozenset[str]] = {
     'off': frozenset(),
     'minimal': frozenset({'stop', 'user-prompt-submit'}),
@@ -31,6 +34,7 @@ PROFILE_EVENTS: dict[str, frozenset[str]] = {
     'full': frozenset(HOOK_EVENTS),
 }
 COEXISTING_PLUGIN = 'claude-mem@thedotmack'
+logger = logging.getLogger(__name__)
 _EVENT_KEYS = {
     'sessionstart': 'session-start',
     'userpromptsubmit': 'user-prompt-submit',
@@ -71,6 +75,7 @@ class Config:
     ingest_on_stop: bool = True
     enabled: bool = False
     hook_profile: str = 'minimal'
+    mode: str = 'fast'
 
     @property
     def db_path(self) -> Path:
@@ -174,6 +179,12 @@ def read_settings() -> dict[str, Any]:
     return raw if isinstance(raw, Mapping) else {}
 
 
+def default_mode() -> str:
+    """Global default retrieval mode for new projects."""
+    value = read_settings().get('default_mode', 'fast')
+    return value if value in MODES else 'fast'
+
+
 def auto_enable_new_projects() -> bool:
     """Whether a first hook/MCP touch opts a new project in automatically."""
     return read_settings().get('auto_enable_new_projects') is True
@@ -254,7 +265,10 @@ def find_or_enable(root: str | Path | None = None,
     if not auto_enable_new_projects() or project_is_legacy(_project(root)):
         return None
     loaded = load(root, harness or os.environ.get('SEAMEM_HARNESS') or 'claude-code')
-    return loaded if loaded.enabled else update(loaded, enabled=True)
+    if loaded.enabled:
+        return loaded
+    mode = default_mode()
+    return update(loaded, enabled=mode != 'off', mode=mode)
 
 
 def find(root: str | Path | None = None) -> Config | None:
@@ -278,20 +292,57 @@ def find(root: str | Path | None = None) -> Config | None:
 
 
 def load(root: str | Path | None = None, harness: str | None = None) -> Config:
-    """Load a project's config, creating it on first use."""
+    """Load a project's config, creating it on first use.
+
+    A corrupt or non-object file is moved aside and replaced with a fresh
+    default instead of failing: install must never die after live writes just
+    because ``config.json`` was damaged.
+    """
     project = _project(root)
     directory = state_dir_for(project)
     ensure_private_dir(directory)
     path = directory / 'config.json'
     if path.exists():
-        raw = json.loads(path.read_text(encoding='utf-8'))
-        config = _from_raw(raw, directory, project, harness)
+        config = _read_stored(path, directory, project, harness)
     else:
         config = Config(project_root=str(project), state_dir=str(directory),
                         harness=harness or 'claude-code')
         write_atomic(path, json.dumps(config.to_json(), indent=2, ensure_ascii=False) + '\n')
     ensure_private_dir(directory / 'logs')
     return config
+
+
+def _read_stored(path: Path, directory: Path, project: Path,
+                 harness: str | None) -> Config:
+    """Read one stored config, quarantining a damaged file and starting fresh."""
+    try:
+        raw = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(raw, Mapping):
+            raise ValueError(f'expected a JSON object, got {type(raw).__name__}')
+        return _from_raw(raw, directory, project, harness)
+    except (AttributeError, TypeError, ValueError) as error:
+        logger.warning('config %s is unreadable (%s); moving it aside and recreating',
+                       path, error)
+        _quarantine(path)
+        config = Config(project_root=str(project), state_dir=str(directory),
+                        harness=harness or 'claude-code')
+        write_atomic(path, json.dumps(config.to_json(), indent=2, ensure_ascii=False) + '\n')
+        return config
+
+
+def _quarantine(path: Path) -> Path:
+    """Move a corrupt config aside; a second failure in the same second gets a suffix."""
+    stamp = time.strftime('%Y%m%dT%H%M%S', time.gmtime())
+    target = path.with_name(f'{path.name}.corrupt-{stamp}')
+    counter = 1
+    while target.exists():
+        target = path.with_name(f'{path.name}.corrupt-{stamp}-{counter}')
+        counter += 1
+    try:
+        os.replace(path, target)
+    except OSError:
+        pass
+    return target
 
 
 def _from_raw(raw: Mapping[str, Any], directory: Path, project: Path,
@@ -302,6 +353,10 @@ def _from_raw(raw: Mapping[str, Any], directory: Path, project: Path,
     values.setdefault('project_root', str(project))
     values.setdefault('state_dir', str(directory))
     config = Config(**values)
+    if config.mode not in MODES:
+        config = replace(config, mode='fast')
+    if config.mode == 'off':
+        config = replace(config, enabled=False)
     if harness and harness != config.harness:
         config = replace(config, harness=harness)
     return config
@@ -344,7 +399,15 @@ def write_atomic(path: str | Path, text: str) -> None:
 
 
 def update(config: Config, **values: Any) -> Config:
-    """Return a new config with the given overrides, persisting it."""
+    """Return a new config with the given overrides, persisting it.
+
+    ``mode='off'`` is a hard invariant: it always persists ``enabled=False``,
+    even when the caller asked for ``enabled=True``.
+    """
+    if 'mode' in values and values['mode'] not in MODES:
+        raise ValueError(f'unknown mode {values["mode"]!r}; choose paper, fast or off')
+    if values.get('mode', config.mode) == 'off':
+        values['enabled'] = False
     updated = replace(config, **values)
     write_atomic(Path(config.state_dir) / 'config.json',
                  json.dumps(updated.to_json(), indent=2, ensure_ascii=False) + '\n')

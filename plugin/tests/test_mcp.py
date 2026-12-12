@@ -208,6 +208,7 @@ class McpServerTests(unittest.TestCase):
         self.assertTrue(payload['state_dir'].startswith(self.tmp))
 
     def test_seamem_remember_persists_in_temp_state_dir(self) -> None:
+        self.init_project()
         _, responses = _serve_bytes(_call(1, 'seamem_remember', {
             'text': 'decision: keep the plugin stdlib only', 'tags': 'decision',
         }))
@@ -356,6 +357,7 @@ class McpServerTests(unittest.TestCase):
         self.assertFalse(config.state_dir_for(Path(self.tmp)).exists())
 
     def test_seamem_remember_redacts_credentials_before_storing(self) -> None:
+        self.init_project()
         secret = 'sk-' + 'a' * 24
         _, responses = _serve_bytes(_call(1, 'seamem_remember', {
             'text': f'deploy with api_key: {secret}'}))

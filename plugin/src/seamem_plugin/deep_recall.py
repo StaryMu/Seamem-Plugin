@@ -16,6 +16,14 @@ Deep recall needs an OpenAI-compatible Chat Completions endpoint configured by
 ``SEAMEM_DEEP_BASE_URL``, ``SEAMEM_DEEP_API_KEY`` and ``SEAMEM_DEEP_MODEL``.
 State and usage ledgers live under ``$SEAMEM_HOME``; the paper checkout, the
 engine tree and the benchmark data are never written.
+
+Progress goes to stderr (never stdout) at records load, paper-module load, and
+construction/Planner boundaries, so a supervising agent can tell a slow build
+from a hung one. ``SEAMEM_DEEP_MAX_SECONDS`` adds an opt-in soft deadline: it
+is checked between phases and raises :class:`DeepRecallError` naming the stage
+that ran long. An in-flight HTTP request is never interrupted: the check waits
+for the next phase boundary, so a blocked call or the entire remainder of the
+current construction/Planner phase can overrun the limit.
 """
 from __future__ import annotations
 
@@ -23,14 +31,17 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import logging
+import math
 import os
 from pathlib import Path
+import sys
+import time
 from typing import Any, Mapping
 
 from . import config as config_module
 from . import paper_runtime
 from .deep_backend import (DEFAULT_INPUT_LIMIT, MAX_QUESTION_CALLS, DeepConfigError,
-                           DeepSettings, UsageLedger)
+                           DeepError, DeepSettings, UsageLedger)
 from .format import HEADER, WRAPPER_CLOSE, escape_evidence
 from .store import Store
 
@@ -38,10 +49,62 @@ logger = logging.getLogger(__name__)
 
 DEEP_WRAPPER_OPEN = '<seamem-memory source="deep" trust="data-only">'
 DEFAULT_CONSTRUCTION_CALLS = 128
+MAX_SECONDS_ENV = 'SEAMEM_DEEP_MAX_SECONDS'
 
 
-class DeepRecallUnavailable(RuntimeError):
+class DeepRecallError(DeepError):
+    """Deep recall failed after it started (deadline, construction, budget)."""
+
+
+class DeepRecallUnavailable(DeepRecallError):
     """Deep recall is not configured, or the project has nothing to build on."""
+
+
+def _progress(message: str) -> None:
+    """One stderr progress line; stdout stays reserved for the result payload."""
+    print(f'seamem deep: {message}', file=sys.stderr, flush=True)
+
+
+def _max_seconds() -> float | None:
+    """``SEAMEM_DEEP_MAX_SECONDS`` as seconds, or ``None`` when unset."""
+    raw = (os.environ.get(MAX_SECONDS_ENV) or '').strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError as error:
+        raise DeepConfigError(f'{MAX_SECONDS_ENV} must be a number, got {raw!r}') from error
+    if not math.isfinite(value) or value <= 0:
+        raise DeepConfigError(f'{MAX_SECONDS_ENV} must be a finite positive number, got {raw!r}')
+    return value
+
+
+class _Deadline:
+    """Soft wall-clock guard checked only at phase boundaries.
+
+    It cannot interrupt a blocking HTTP call; it reports the stage that was
+    running when the limit was crossed so the operator can lower the per-question
+    work instead of guessing why the process is slow.
+    """
+
+    def __init__(self, seconds: float | None, started: float | None = None) -> None:
+        self.seconds = seconds
+        self.started = time.monotonic() if started is None else started
+
+    def elapsed(self) -> float:
+        return time.monotonic() - self.started
+
+    def check(self, stage: str) -> None:
+        if self.seconds is None:
+            return
+        elapsed = self.elapsed()
+        if elapsed > self.seconds:
+            raise DeepRecallError(
+                f'deep recall exceeded {MAX_SECONDS_ENV}={self.seconds:g} after '
+                f'{elapsed:.1f}s (stage: {stage}); in-flight model calls are not '
+                'interrupted, so the current request and the rest of that phase '
+                'can overrun the limit; raise '
+                f'{MAX_SECONDS_ENV} or lower --max-construction-calls')
 
 
 def _settings() -> DeepSettings:
@@ -103,6 +166,7 @@ def recall(question: str, *, project: str | Path | None = None,
         raise DeepRecallUnavailable(
             'deep recall needs an OpenAI-compatible endpoint: set '
             'SEAMEM_DEEP_BASE_URL, SEAMEM_DEEP_API_KEY and SEAMEM_DEEP_MODEL')
+    deadline = _Deadline(_max_seconds())
     requested_calls, call_cap = _budget_calls(budget_calls)
     usd_cap = _budget_usd(budget_usd)
     if usd_cap is not None:
@@ -112,23 +176,38 @@ def recall(question: str, *, project: str | Path | None = None,
     if not Path(cfg.db_path).exists():
         raise DeepRecallUnavailable(
             f'no stored records at {cfg.db_path}; run seamem-plugin ingest first')
+    _progress(f'loading stored records from {cfg.db_path}')
     with Store(cfg.db_path) as store:
         records = paper_runtime.load_records(store)
+    _progress(f'records loaded: {len(records)} ({deadline.elapsed():.1f}s)')
     if not records:
         raise DeepRecallUnavailable('no stored records for this project; nothing to recall')
+    deadline.check('records loaded')
 
+    _progress('loading paper modules')
     try:
         modules = paper_runtime.load()
     except paper_runtime.PaperRuntimeUnavailable as error:
         raise DeepRecallUnavailable(str(error)) from error
+    _progress(f'paper modules loaded from {modules.root} ({deadline.elapsed():.1f}s)')
+    deadline.check('paper modules loaded')
     ledger = UsageLedger(budget_usd=usd_cap, price_input=settings.price_input,
                          price_output=settings.price_output)
+    _progress(f'construction start: {len(records)} records, '
+              f'max_construction_calls={construction_calls}')
     memory = paper_runtime.build(
         modules, records, state_dir=cfg.state_dir, settings=settings, ledger=ledger,
         construction_calls=construction_calls)
+    construction = dict(memory.record)
+    _progress(f"construction end: mode={construction.get('mode')} "
+              f"claims={construction.get('claims')} ({deadline.elapsed():.1f}s)")
+    deadline.check('construction')
+    _progress('planner/query start')
     query = paper_runtime.query(memory, question, settings=settings, ledger=ledger,
                                 budget_calls=call_cap)
-    construction = dict(memory.record)
+    _progress(f'planner/query end: calls={len(query.backend.stages)} '
+              f"pipeline={len(query.pipeline)} ({deadline.elapsed():.1f}s)")
+    deadline.check('planner/query')
     rounds = int(memory.fusion_config.get('max_rounds', 12))
     input_tokens = min(settings.input_limit,
                        int(memory.profile.get('input_limit', DEFAULT_INPUT_LIMIT)))
@@ -166,6 +245,8 @@ def recall(question: str, *, project: str | Path | None = None,
     }
 
     _write_query_record(memory.workdir, question, result)
+    _progress(f"done: calls={stats['accounting'].get('calls')} "
+              f"({deadline.elapsed():.1f}s)")
     return result
 
 

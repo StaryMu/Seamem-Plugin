@@ -28,6 +28,7 @@
 - 一个面向 Claude Code 的插件外壳（hooks、MCP server、`recall` skill、一条命令的安装器），以及面向 Claude Code、Codex、DeepSeek 和 DeepSeek Harness (DSH) 的薄适配器；每个适配器只写入有记录、可撤销的集成；
 - 四个 MCP 工具作为默认接口面：`seamem_search`、`seamem_recall_deep`、`seamem_remember`、`seamem_stats`；
 - 带 profile 的可选 hooks（`off`、`minimal`、`standard`、`full`）、按项目的 opt-in，以及所有未安装项目中的静默行为；
+- 三种按项目可选的检索模式：`paper`（论文 Planner/Reader 路径）、`fast`（默认；本地结构化 BM25）和 `off`（hooks 为 no-op，所有 MCP 工具都以 `project_disabled` 拒绝）；
 - 一条 0 次模型调用的快速路径：会话摄入、不带 claims 的 0 次调用 `FusionMemory.ingest`、`structure_owners.build()`，然后在 Owner 节点上跑带时效和类型权重的 BM25；
 - 一条可选的深度路径，运行引擎真实的构建流程与 Planner，带硬上限（每题 40 次调用、12 轮 Planner、272k 输入 tokens）和可选的美元上限；
 - `plugin/evals/memory-recall/` 中的评测夹具和打分器。
@@ -43,7 +44,7 @@
 | 新增文档 | 无 | `docs/START-HERE.md`、`docs/PAPERS.md` |
 | 第三方代码 | `engine/vendor/mab*`（MIT，见 `licenses/`） | 非本项目所有 |
 
-由此有两条限制。快速路径不是论文的完整流水线：它跳过了生成的描述、Families 和 Planner。深度路径确实运行真实的构建与 Planner，但它返回的是 Planner 的证据包，而不是综合后的答案，而且只在模拟的 Chat Completions 后端上测试过。本仓库没有验证过真实 endpoint。
+由此有两条限制。`fast` 模式不是论文的完整流水线：它跳过了生成的描述、Families 和 Planner。`paper` 模式确实运行真实的构建与 Planner，并返回 Reader 答案加原始证据与 refs，但它只在模拟的 Chat Completions 后端上测试过。本仓库没有验证过真实 endpoint，也没有跑完整 MemoryAgentBench 复现。
 
 ## 2. 结果有多好
 
@@ -97,6 +98,26 @@
 
 安装会以 `minimal` profile 启用当前项目，并打开全局 auto-enable 开关；新项目第一次被 hook/MCP 触及时自动开启。执行 `seamem-plugin auto-enable off` 可以让新项目保持静默，直到显式安装或启用。
 
+### 检索模式
+
+v2.2 增加三种可选模式，按项目保存在 `config.json` 的 `mode` 中。全新安装和
+新项目默认使用 `fast`。
+
+| 模式 | 运行什么 | 模型调用 |
+|---|---|---|
+| `paper` | 论文 Planner/Reader 路径（`seamem.py` / `runner.py`）。`seamem_search` 路由到这里；`UserPromptSubmit` 只注入指针。需要 `SEAMEM_DEEP_*` 和 `bootstrap --paper`。 | 是 |
+| `fast`（默认） | 对已存储的 Owner 和 unit 做本地结构化 BM25；下面 profile 表描述的就是它。 | 0 |
+| `off` | 该项目的 hooks 是 no-op，所有 MCP 工具都以 `project_disabled` 拒绝。 | 0 |
+
+```bash
+seamem-plugin install claude-code --mode paper   # 或 fast / off
+seamem-plugin enable --mode fast --project .     # 或 paper / off
+seamem-plugin disable --project .                # 等同于 mode off
+```
+
+论文 Table 2 中，paper 模式 2,071 道题共使用 230.1M tokens（平均每题约
+111k）；长上下文基线每题约 213k。这些是实测平均值，不是单题成本保证。
+
 | Profile | SessionStart 卡片 | 逐 prompt | Stop 摄入 | PreCompact 锚点 |
 |---|---|---|---|---|
 | `off` | 无 | 无 | 无 | 无 |
@@ -115,7 +136,7 @@
 
 可逆性是设计的一部分。`seamem-plugin uninstall <harness>` 只删除账本中有记录的项，并保留备份。测试断言 Codex 配置和 DSH YAML 补丁恢复到原始字节、Claude Code skill 符号链接被移除、`AGENTS.md` 从不被写入。不写入 `settings.json`、`CLAUDE.md`、`MEMORY.md` 或 `enabledPlugins`。
 
-插件不是摘要器。它返回带 `session=... ref=...` 出处的原文，记忆不相关时什么也不返回。它不编造记忆，深度路径返回的是 Planner 的证据包，而不是生成的答案。
+插件不是摘要器。它返回带 `session=... ref=...` 出处的原文，记忆不相关时什么也不返回。它不编造记忆；`paper` 模式返回 Reader 答案加原始证据与 refs，且只基于被准入的记录。
 
 ## 4. 我该怎么用
 
@@ -123,7 +144,7 @@
 
 - `PATH` 上的 Python 3.12+，以及用于远程一行命令的 `git`。`uv` 是可选的：有 uv 时安装器执行 `uv python install 3.12` 和 `uv venv`；没有 uv 时用 `python3 -m venv` 创建 `plugin/.venv`，再用 venv 自带的 pip 安装。两种方式都把依赖装进 `plugin/.venv`，不使用全局 Python 包。设置 `SEAMEM_INSTALL_UV=1` 会优先尝试 uv。
 - macOS、Linux 或原生 Windows（PowerShell）。Windows 上用 `plugin/get.ps1` 或 `plugin/install.ps1`；启动器是 `plugin\bin\seamem-run.cmd`，监听服务是当前用户的 Scheduled Task。不需要管理员权限，也不需要 WSL；WSL 仍是替代路径。CI 在 `windows-latest` 上运行 Windows 安全的单元子集和 `compileall`；Windows 手工冒烟（包括从 POSIX 命名的模板加载 hook/MCP）尚未执行。见 [windows.md](windows.md)。
-- 论文 deep recall 有可选依赖：执行 `seamem-plugin bootstrap --paper` 安装 `plugin/requirements-paper.txt`；fast 模式不需要。
+- `paper` 模式和 deep recall 有可选依赖：执行 `seamem-plugin bootstrap --paper` 安装 `plugin/requirements-paper.txt`；`fast` 模式不需要。
 - 首次运行会下载引擎依赖和 `o200k` 分词器。之后快速路径完全本地。深度召回和代理是 opt-in，需要一个 OpenAI 兼容 endpoint。
 
 ### 每个 harness 一条命令
@@ -169,18 +190,45 @@ plugin/bin/seamem-plugin install dsh --watch --apply --project <dsh-workspace>
 
 `install dsh --watch --apply --project <dsh-workspace>` 会把 `@seamem/dsh-plugin` 安装进 desktop profile，并写入受管理的 MCP 与 Cordis 插件条目。插件监听 `agent/pre-step`，运行 `seamem-run recall`，并通过 `createUserMessage` 追加 `<seamem-memory>` 块；watcher（与 Codex 同形，哈希按 harness 区分；Windows 上是当前用户的 Scheduled Task）轮询 `<DSH_HOME>/sessions/**/session.v4.jsonl.zstd` 做捕获。`--max-builds` 限制并发构建数（默认 2）。MCP 与 DSH 的模型 provider 是两个独立协议，不需要改写代理。安装后重启 DSH。
 
+### 安装性能 / 慢网络（A100）
+
+- 安装后用 `seamem-plugin doctor`（或 `doctor --json`）验证。它是只读检查，约
+  0.06 秒，不会运行 deep recall。不要把 `seamem-plugin deep` 当作安装冒烟测试。
+- `plugin/get.sh` 给每一步网络操作设了上限：`SEAMEM_GIT_FETCH_TIMEOUT`（30 秒）、
+  `SEAMEM_GIT_CLONE_TIMEOUT`（120 秒）、`SEAMEM_DOWNLOAD_TIMEOUT`（180 秒）。fetch
+  失败会保留现有 checkout 不变；clone 失败会回退到 tarball。
+- 离线或已预取：`SEAMEM_OFFLINE=1` 复用现有 `$SEAMEM_SRC`，不做 checkout 网络访问；
+  `SEAMEM_SKIP_UPDATE=1` 跳过 fetch；`SEAMEM_SRC` / `SEAMEM_REPO` /
+  `SEAMEM_TARBALL_URL` 可覆盖 checkout 路径、git 源和归档源。
+- `SEAMEM_BOOTSTRAP_TIMEOUT` 覆盖每个 bootstrap 阶段的超时（默认：venv 300 秒、
+  pip 600 秒、tokenizer 60 秒）。已有 venv 且 base imports 可用时跳过 pip；
+  tokenizer 缓存命中时跳过下载；paper extras 已安装时跳过 paper pip。tokenizer
+  网络失败只是警告，不会让安装失败。
+- Windows 的 `plugin/get.ps1` 行为一致。它的归档回退是 zip，因此在 Windows 上
+  覆盖 `SEAMEM_TARBALL_URL` 时必须也是 zip。
+- Deep 路径：`SEAMEM_DEEP_MAX_SECONDS` 是软截止时间，只在阶段之间检查，无法中断
+  正在进行的 HTTP 调用；`SEAMEM_DEEP_SCHEMA_RETRIES` 默认 2；构建默认 128 次调用，
+  输入 token 的默认值和硬上限均为 272000。完整细节见
+  [docs/DEEP-ROBUSTNESS.md](DEEP-ROBUSTNESS.md)。
+- 能返回 gzip 的 endpoint 会被自动处理（gzip magic bytes 或
+  `Content-Encoding`），不需要本地补丁。
+- `SEAMEM_DEEP_*` 只配置 endpoint，不会把项目切到 `paper` 模式。要让
+  `seamem_search` 默认路由到论文深度路径，执行
+  `seamem-plugin enable --mode paper`（或安装时加 `--mode paper`）。默认仍是
+  `fast`。
+
 ### 工具与生命周期
 
 | 工具 | 用途 |
 |---|---|
-| `seamem_search` | 快速的结构化召回；返回原始段落加一份 JSON trace。0 次模型调用。 |
+| `seamem_search` | 结构化的历史召回；返回原始段落加一份 JSON trace。`fast` 模式下走本地 BM25，0 次模型调用；`paper` 模式下路由到论文深度路径；`off` 模式下所有 MCP 工具都以 `project_disabled` 拒绝。 |
 | `seamem_recall_deep` | 可选的 Planner 深度召回，在配置好的 endpoint 上运行；返回证据和 refs，或 `deep_recall_unavailable`。 |
 | `seamem_remember` | 在凭据脱敏后，把一条持久笔记存入项目的证据库。 |
 | `seamem_stats` | 会话、记录、笔记、分片和大小计数。 |
 
 `seamem-plugin doctor [--harness dsh]` 检查安装并报告 DSH 补丁路径。`seamem-plugin uninstall <harness>` 是一条命令撤销，同时会停止并删除该 harness 的监听服务（包括 Windows Scheduled Task），并保留备份；Windows 上运行 `plugin\bin\seamem-run.cmd uninstall <harness>`。`seamem-plugin install <harness> --dry-run` 打印确切计划，不写任何东西。
 
-深度召回只能通过 `SEAMEM_DEEP_BASE_URL`、`SEAMEM_DEEP_API_KEY` 和 `SEAMEM_DEEP_MODEL` 配置，可加预算参数（`--budget-calls`、`--budget-usd`）。它只在模拟后端上测试过。没有 endpoint 时返回明确错误，绝不伪造答案。
+深度召回和 `paper` 模式只能通过 `SEAMEM_DEEP_BASE_URL`、`SEAMEM_DEEP_API_KEY` 和 `SEAMEM_DEEP_MODEL` 配置，可加预算参数（`--budget-calls`、`--budget-usd`）。它们只在模拟后端上测试过。没有 endpoint 时 `seamem_recall_deep` 返回明确错误，绝不伪造答案。
 
 ### 隐私
 

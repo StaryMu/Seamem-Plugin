@@ -6,6 +6,7 @@ the direct construction ``FusionMemory.query`` is never used.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -153,6 +154,170 @@ class PaperPathTest(unittest.TestCase):
                              .read_text(encoding='utf-8'))
         self.assertEqual(restore['stage_root'], 'engine/vendor/query_stage')
         self.assertEqual(restore['stage_arm'], 'reference')
+
+
+LOGICAL = 'descriptions/ctx123/w0001'
+REQUEST = {'messages': [{'role': 'system', 'content': 'Return one JSON object.'},
+                        {'role': 'user', 'content': 'passage window'}],
+           'max_completion_tokens': 1024}
+
+
+class FakePaperBackend:
+    """PaperCalls transport fake: replays canned assistant texts, records requests."""
+
+    def __init__(self, responses) -> None:
+        self.responses = list(responses)
+        self.requests = []
+        self.stages = []
+
+    def dispatch_raw(self, logical, request, stage=''):
+        self.requests.append(copy.deepcopy(request))
+        self.stages.append((logical, stage))
+        if not self.responses:
+            raise AssertionError('unexpected extra provider call')
+        reply = self.responses.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+class PaperCallsSchemaTest(unittest.TestCase):
+    """Transport-level spine recovery; the paper binders stay untouched."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.workdir = Path(self._tmp.name) / 'work'
+        self.calls_dir = self.workdir / 'calls'
+        self.calls_dir.mkdir(parents=True)
+        patcher = mock.patch.dict(os.environ, {'SEAMEM_DEEP_SCHEMA_RETRIES': '2'},
+                                  clear=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _paper_calls(self, responses):
+        backend = FakePaperBackend(responses)
+        calls = paper_runtime.PaperCalls(self.calls_dir, backend)
+        return calls, backend
+
+    def _invalid_files(self):
+        return sorted((self.workdir / 'invalid').glob('*.json'))
+
+    def test_spine_extra_key_retries_then_accepts_exact_json(self) -> None:
+        calls, backend = self._paper_calls([
+            '{"gist": "g", "entities": ["e"], "extra": true}',
+            '{"gist": "g", "entities": ["e"]}'])
+        request = copy.deepcopy(REQUEST)
+        text = calls.call(LOGICAL, request, {'model': 'm'})
+        self.assertEqual(text, '{"gist": "g", "entities": ["e"]}')
+        self.assertEqual(json.loads(text), {'gist': 'g', 'entities': ['e']})
+        self.assertEqual(calls.calls, 2)
+        self.assertEqual(calls.schema_retries, 1)
+        self.assertEqual(len(backend.requests[0]['messages']), 2)
+        self.assertEqual(len(backend.requests[1]['messages']), 3)
+        correction = backend.requests[1]['messages'][-1]
+        self.assertEqual(correction['role'], 'user')
+        self.assertIn('keys must be exactly gist and entities', correction['content'])
+        self.assertIn('"gist"', correction['content'])
+        self.assertIn('"entities"', correction['content'])
+        self.assertIn('one JSON object', correction['content'])
+        # The request the paper built is never mutated by a retry.
+        self.assertEqual(request, REQUEST)
+        self.assertEqual(calls.logical, [LOGICAL, LOGICAL])
+        self.assertEqual(self._invalid_files(), [])
+
+    def test_spine_always_invalid_raises_and_saves_raw_artifact(self) -> None:
+        raw = '{"gist": "g", "entities": ["ok", ""]}'
+        calls, backend = self._paper_calls([
+            '{"gist": "g"}', 'plain prose', raw])
+        with self.assertRaises(paper_runtime.PaperConstructionError) as caught:
+            calls.call(LOGICAL, copy.deepcopy(REQUEST), {'model': 'm'})
+        self.assertEqual(calls.calls, 3)
+        self.assertEqual(calls.schema_retries, 2)
+        message = str(caught.exception)
+        self.assertIn(LOGICAL, message)
+        self.assertIn('entities must be a list of nonempty strings', message)
+        files = self._invalid_files()
+        self.assertEqual(len(files), 1)
+        self.assertIn(str(files[0]), message)
+        artifact = json.loads(files[0].read_text(encoding='utf-8'))
+        self.assertEqual(artifact['stage'], LOGICAL)
+        self.assertEqual(artifact['reason'], 'entities must be a list of nonempty strings')
+        self.assertEqual(artifact['raw_response'], raw)
+        self.assertNotIn('messages', artifact)
+        self.assertNotIn('passage window', json.dumps(artifact))
+        self.assertEqual(len(backend.requests), 3)
+
+    def test_fenced_valid_json_succeeds_without_retry(self) -> None:
+        calls, backend = self._paper_calls([
+            '```json\n{"gist": "g", "entities": ["e"]}\n```'])
+        text = calls.call(LOGICAL, copy.deepcopy(REQUEST), {'model': 'm'})
+        self.assertEqual(json.loads(text), {'gist': 'g', 'entities': ['e']})
+        self.assertNotIn('```', text)
+        self.assertEqual(calls.calls, 1)
+        self.assertEqual(calls.schema_retries, 0)
+        self.assertEqual(len(backend.requests), 1)
+        self.assertEqual(self._invalid_files(), [])
+
+    def test_single_line_fenced_json_succeeds_without_retry(self) -> None:
+        calls, backend = self._paper_calls([
+            '```json {"gist": "g", "entities": ["e"]}```'])
+        text = calls.call(LOGICAL, copy.deepcopy(REQUEST), {'model': 'm'})
+        self.assertEqual(json.loads(text), {'gist': 'g', 'entities': ['e']})
+        self.assertEqual(calls.calls, 1)
+        self.assertEqual(calls.schema_retries, 0)
+        self.assertEqual(len(backend.requests), 1)
+
+    def test_strip_fences_handles_single_line_and_multiline(self) -> None:
+        from seamem_plugin.paper_runtime import _strip_fences
+
+        inner = '{"gist": "g", "entities": ["e"]}'
+        self.assertEqual(_strip_fences('```json ' + inner + '```'), inner)
+        self.assertEqual(_strip_fences('``` ' + inner + ' ```'), inner)
+        self.assertEqual(_strip_fences('```json\n' + inner + '\n```'), inner)
+        self.assertEqual(_strip_fences('``` not-json ```'), 'not-json')
+        self.assertEqual(_strip_fences('```json\nnot-json\n```'), 'not-json')
+        # Prose outside a fence is never treated as an extractable block.
+        prose = 'Here is JSON: ```json ' + inner + '```'
+        self.assertEqual(_strip_fences(prose), 'Here is JSON: ```json ' + inner)
+
+    def test_schema_retries_zero_fails_after_one_provider_call(self) -> None:
+        calls, _backend = self._paper_calls(['{"gist": "g"}'])
+        with mock.patch.dict(os.environ, {'SEAMEM_DEEP_SCHEMA_RETRIES': '0'}):
+            with self.assertRaises(paper_runtime.PaperConstructionError):
+                calls.call(LOGICAL, copy.deepcopy(REQUEST), {'model': 'm'})
+        self.assertEqual(calls.calls, 1)
+        self.assertEqual(calls.schema_retries, 0)
+        self.assertEqual(len(self._invalid_files()), 1)
+
+    def test_merge_and_field_stages_are_not_schema_validated(self) -> None:
+        calls, _backend = self._paper_calls([
+            '{"gist": "g", "entities": ["e"], "extra": 1}',
+            '```json\n{"description": "d", "entities": []}\n```'])
+        merge = calls.call('descriptions/ctx123/merge/section-1',
+                           copy.deepcopy(REQUEST), {'model': 'm'})
+        field = calls.call('descriptions/ctx123/field/node-1',
+                           copy.deepcopy(REQUEST), {'model': 'm'})
+        # Extra keys are preserved: this layer never invents or drops fields.
+        self.assertEqual(json.loads(merge),
+                         {'gist': 'g', 'entities': ['e'], 'extra': 1})
+        self.assertEqual(json.loads(field), {'description': 'd', 'entities': []})
+        self.assertEqual(calls.calls, 2)
+        self.assertEqual(calls.schema_retries, 0)
+        self.assertEqual(self._invalid_files(), [])
+
+    def test_schema_retry_env_is_bounded(self) -> None:
+        from seamem_plugin.paper_runtime import _schema_retries
+
+        with mock.patch.dict(os.environ, {'SEAMEM_DEEP_SCHEMA_RETRIES': ''}):
+            self.assertEqual(_schema_retries(), 2)
+        with mock.patch.dict(os.environ, {'SEAMEM_DEEP_SCHEMA_RETRIES': '-4'}):
+            self.assertEqual(_schema_retries(), 0)
+        with mock.patch.dict(os.environ, {'SEAMEM_DEEP_SCHEMA_RETRIES': '99'}):
+            self.assertEqual(_schema_retries(), 5)
+        with mock.patch.dict(os.environ, {'SEAMEM_DEEP_SCHEMA_RETRIES': 'abc'}):
+            with self.assertRaises(paper_runtime.DeepConfigError):
+                _schema_retries()
 
 
 if __name__ == '__main__':

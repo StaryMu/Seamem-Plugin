@@ -10,7 +10,7 @@
 
 据 [SeaMem 论文](https://arxiv.org/html/2612.13756v1) Figure 3 重绘；它画的是论文 Planner/Reader 路径，不是 fast BM25 模式。仓库首页有论文原图、完整解释、具体召回案例和[原生 vs 插件实测](../README.zh-CN.md#实测效果)。
 
-**v2.1 对外接口。** MCP 工具是默认集成方式。每个 harness 一条安装命令，为当前项目启用 SeaMem。快速召回不调用任何模型，完全在本地完成，是对存储证据的结构化 BM25，不是论文执行路径。可选的深度召回走论文入口（`seamem.py` / `runner.py`）：64k 构建、baseline restore、`attach`、Planner 和 Reader；返回 Reader 答案加原始证据与 refs。它需要 OpenAI 兼容 endpoint；目前只用模拟 Chat Completions 后端验证过，没有真实 endpoint，也没有跑完整 MemoryAgentBench（benchmark parquet 不在仓库里）。
+**v2.2 对外接口。** MCP 工具是默认集成方式。每个 harness 一条安装命令，为当前项目启用 SeaMem。检索模式按项目可选：`paper`、`fast`（默认）或 `off`。快速召回不调用任何模型，完全在本地完成，是对存储证据的结构化 BM25，不是论文执行路径。Paper 模式走论文入口（`seamem.py` / `runner.py`）：64k 构建、baseline restore、`attach`、Planner 和 Reader；返回 Reader 答案加原始证据与 refs。它需要 OpenAI 兼容 endpoint；目前只用模拟 Chat Completions 后端验证过，没有真实 endpoint，也没有跑完整 MemoryAgentBench（benchmark parquet 不在仓库里）。
 
 **平台。** macOS、Linux 和原生 Windows（PowerShell）。原生 Windows 的安装/卸载和当前用户的 Scheduled Task watcher 受支持：用 `plugin/get.ps1` 或 `plugin/install.ps1` 安装，用 `plugin\bin\seamem-run.cmd uninstall <harness>` 移除集成及其任务。生成的 Codex MCP 块使用 `seamem-run.cmd`。Claude Code/Codex 的静态插件 hook 和 MCP 模板仍是 POSIX 命名，需要 Git Bash 或手工覆盖，因此 hook/MCP 加载属于 beta/手工冒烟项。不需要管理员权限，也不需要 WSL；WSL 仍是替代路径。Windows CI 覆盖单元/编译子集和轻量启动器冒烟，不是完整 harness 端到端运行。见 [docs/windows.md](../docs/windows.md)。
 
@@ -27,7 +27,7 @@ agent 会读仓库，并按自己的 harness 执行对应的一条命令。
 ### Agent 检查清单
 
 1. 识别 harness 和操作系统，在目标项目中执行对应的单命令安装。Windows 上用 `plugin/install.ps1`（没有 checkout 时用 `plugin/get.ps1`）。
-2. 安装完成后问三个 onboarding 问题：新项目默认开启（是）、已有项目开启（默认否）、是否回填选中历史（默认否）。
+2. 安装完成后先问检索模式——Paper、Fast 或 Off，推荐 Fast——再问三个 onboarding 问题：新项目默认开启（是）、已有项目开启（默认否）、是否回填选中历史（默认否）。
 3. Claude Code：执行 `/reload-plugins` 重新加载，或重启 Claude Code。
 4. Codex：提醒用户执行 `/hooks` 并信任 SeaMem 条目，然后重启 Codex。
 5. DSH：重启桌面应用，加载 Cordis 插件和 MCP server。
@@ -84,22 +84,76 @@ Windows 上同一张表把 `~` 换成 `%USERPROFILE%`：`codex` 写入 `%USERPRO
 
 之后重启 harness：Claude Code 执行 `/reload-plugins` 或重启；Codex 先在 `/hooks` 里信任 SeaMem 再重启；DSH 重启桌面应用。`seamem-plugin doctor` 检查结果，`seamem-plugin uninstall <harness>` 是一条命令撤销；Windows 上运行 `plugin\bin\seamem-run.cmd uninstall <harness>`，它还会删除该 harness 的 Scheduled Task，并保留带时间戳的备份。
 
+### 安装性能 / 慢网络（A100）
+
+- 安装后用 `seamem-plugin doctor`（或 `doctor --json`）验证。它是只读检查，约
+  0.06 秒，不会运行 deep recall。不要把 `seamem-plugin deep` 当作安装冒烟测试。
+- `plugin/get.sh` 给每一步网络操作设了上限：`SEAMEM_GIT_FETCH_TIMEOUT`（30 秒）、
+  `SEAMEM_GIT_CLONE_TIMEOUT`（120 秒）、`SEAMEM_DOWNLOAD_TIMEOUT`（180 秒）。fetch
+  失败会保留现有 checkout 不变；clone 失败会回退到 tarball。
+- 离线或已预取：`SEAMEM_OFFLINE=1` 复用现有 `$SEAMEM_SRC`，不做 checkout 网络访问；
+  `SEAMEM_SKIP_UPDATE=1` 跳过 fetch；`SEAMEM_SRC` / `SEAMEM_REPO` /
+  `SEAMEM_TARBALL_URL` 可覆盖 checkout 路径、git 源和归档源。
+- `SEAMEM_BOOTSTRAP_TIMEOUT` 覆盖每个 bootstrap 阶段的超时（默认：venv 300 秒、
+  pip 600 秒、tokenizer 60 秒）。已有 venv 且 base imports 可用时跳过 pip；
+  tokenizer 缓存命中时跳过下载；paper extras 已安装时跳过 paper pip。tokenizer
+  网络失败只是警告，不会让安装失败。
+- Windows 的 `plugin/get.ps1` 行为一致。它的归档回退是 zip，因此在 Windows 上
+  覆盖 `SEAMEM_TARBALL_URL` 时必须也是 zip。
+- Deep 路径：`SEAMEM_DEEP_MAX_SECONDS` 是软截止时间，只在阶段之间检查，无法中断
+  正在进行的 HTTP 调用；`SEAMEM_DEEP_SCHEMA_RETRIES` 默认 2；构建默认 128 次调用，
+  输入 token 的默认值和硬上限均为 272000。完整细节见
+  [docs/DEEP-ROBUSTNESS.md](../docs/DEEP-ROBUSTNESS.md)。
+- 能返回 gzip 的 endpoint 会被自动处理（gzip magic bytes 或
+  `Content-Encoding`），不需要本地补丁。
+- `SEAMEM_DEEP_*` 只配置 endpoint，不会把项目切到 `paper` 模式。要让
+  `seamem_search` 默认路由到论文深度路径，执行
+  `seamem-plugin enable --mode paper`（或安装时加 `--mode paper`）。默认仍是
+  `fast`。
+
 ## 安装后先问用户
 
-安装器会启用它运行所在的项目。安装完成后，AI 应立即问三个问题，并使用下面的
-推荐默认值：
+安装器会启用它运行所在的项目。安装完成后，AI 应立即先问检索模式，再问三个设置
+问题，并使用下面的推荐默认值：
 
-1. **以后新项目默认开启？** 推荐：**是**。
-2. **已有项目是否开启？** 推荐：**否**——或选择目录。
-3. **是否为选中的老项目回填历史？** 推荐：**否**。
+1. **检索模式？** 推荐：**Fast**——结构化 BM25，零模型调用，不消耗 API token。
+   **Paper** 运行论文的 Planner/Reader，会通过 OpenAI 兼容 endpoint 消耗模型
+   token。**Off** 让该项目的 hooks 变成 no-op，并让所有 MCP 工具以 `project_disabled` 拒绝。
+2. **以后新项目默认开启？** 推荐：**是**。
+3. **已有项目是否开启？** 推荐：**否**——或选择目录。
+4. **是否为选中的老项目回填历史？** 推荐：**否**。
 
-如果用户不愿意保留当前项目，执行
-`seamem-plugin disable --project <cwd>`。选中的老项目用
+用 `seamem-plugin install <harness> --mode paper|fast|off` 应用模式；已有项目也可
+执行 `seamem-plugin enable --mode paper|fast|off --project <dir>`。如果用户不愿意
+保留当前项目，执行 `seamem-plugin disable --project <cwd>`。选中的老项目用
 `enable --project <dir>`；历史用 `backfill --project <dir>`。
+
+## 检索模式
+
+每个项目在自己的 `config.json` 中保存一个 `mode`：`paper`、`fast` 或 `off`。
+全新安装和新项目默认使用 `fast`。
+
+| 模式 | 行为 | 模型调用 |
+|---|---|---|
+| `paper` | 运行论文路径：通过 `seamem.py` / `runner.py` 执行 Planner 和 Reader。`seamem_search` 路由到这条深度路径；`UserPromptSubmit` 只注入指针，不再加入 fast BM25 证据。需要 `SEAMEM_DEEP_BASE_URL`、`SEAMEM_DEEP_API_KEY`、`SEAMEM_DEEP_MODEL`，以及用 `seamem-plugin bootstrap --paper` 安装的可选论文依赖。 | 是；会消耗模型 token。 |
+| `fast`（默认） | 对已存储的 Owner 和 unit 做结构化 BM25，完全本地。`seamem_search` 和 hooks 走 BM25 路径。它不是论文算法。 | 0 |
+| `off` | 该项目的 hooks 是 no-op，所有 MCP 工具都以 `project_disabled` 拒绝。已存储的数据保留在磁盘上。 | 0 |
+
+安装时可指定模式，之后也能修改而不删除数据：
+
+```bash
+seamem-plugin install claude-code --mode paper   # 或 fast / off
+seamem-plugin enable --mode fast --project .     # 或 paper / off
+seamem-plugin disable --project .                # 等同于 mode off
+```
+
+Paper 模式的成本直说：论文 Table 2 报告，2,071 道题共使用 230.1M tokens，平均
+每题约 111k tokens；长上下文基线每题约 213k。这是论文的实测平均值，不是单题成本
+保证，而且本仓库没有跑完整的 2,071 题复现。
 
 ## 新项目默认开关
 
-全新安装会写入 `~/.seamem/settings.json`，其中 `auto_enable_new_projects: true`。新项目第一次被 hook 或 MCP 触及时，会自动创建 `enabled: true`、`minimal` profile 的配置，所以新项目不需要再次安装就默认开启。这个开关不会改动已有项目。切换命令：
+全新安装会写入 `~/.seamem/settings.json`，其中 `auto_enable_new_projects: true`。新项目第一次被 hook 或 MCP 触及时，会自动创建 `enabled: true`、`minimal` profile、`fast` 模式的配置，所以新项目不需要再次安装就默认开启。这个开关不会改动已有项目。切换命令：
 
 ```bash
 seamem-plugin auto-enable status
@@ -120,7 +174,7 @@ seamem-plugin auto-enable on    # 新项目首次使用时自动开启
 
 | 工具 | 用途 |
 |---|---|
-| `seamem_search` | 快速的结构化召回；返回原始段落加一份 JSON trace。 |
+| `seamem_search` | 结构化的历史召回，并合并匹配的 `seamem_remember` 笔记；返回原始段落加一份 JSON trace。`fast` 模式下走本地 BM25，`paper` 模式下路由到论文深度路径，`off` 模式下所有 MCP 工具都以 `project_disabled` 拒绝。 |
 | `seamem_recall_deep` | 可选的论文深度召回，在配置好的 endpoint 上运行；返回 Reader 答案加原始证据和 refs，或 `deep_recall_unavailable`。 |
 | `seamem_remember` | 在凭据脱敏后，把一条持久笔记存入项目的证据库。 |
 | `seamem_stats` | 会话、记录、笔记、分片和大小计数。 |
@@ -142,7 +196,7 @@ Profile（`SEAMEM_HOOK_PROFILE` 覆盖已存储的 `hook_profile`）：
 
 安装以 `minimal` 启用项目：Stop 摄入，加一个短指针（约 58 token；298 个字符），仅在 prompt 看起来像在问过去的工作、或带有进入已存 Owner 的词法线索时出现。指针不包含任何会话文本，也不是证据注入；无关任务什么也得不到。检索是通过 `seamem_*` MCP 工具的 pull 模式；只有想要自动注入时，才把 profile 提到 `standard`（SessionStart 卡片 + PreCompact 锚点）或 `full`（逐 prompt 证据召回）。
 
-`SEAMEM_DISABLED_HOOKS=session-start,stop` 可以按事件做减法。
+`SEAMEM_DISABLED_HOOKS=session-start,stop` 可以按事件做减法。模式与 profile 相互独立：`fast` 模式保留 profile 的 BM25 注入；`paper` 模式下 `UserPromptSubmit` 只注入指针，绝不注入 fast BM25 证据；`off` 模式下所有 hook 都是 no-op。
 
 **与 claude-mem 共存。** 当项目或用户启用了 `claude-mem@thedotmack` 时，`standard` 会失去其注入面：没有 SessionStart 卡片，也没有逐 prompt 注入，而 Stop 仍会摄入、PreCompact 仍会锚定。只有 `SEAMEM_HOOK_PROFILE=full` 能同时恢复两者。其他插件（`ecc@ecc` 等）不会触发这一降级。
 
@@ -228,7 +282,8 @@ seamem-plugin install codex --print-agents-snippet
 seamem-plugin install codex --watch --apply     # Codex 后台摄入服务
 seamem-plugin install codex --watch --dry-run   # 打印服务计划
 seamem-plugin bootstrap                         # venv + engine deps + tokenizer
-seamem-plugin enable | disable --project DIR [--dry-run]
+seamem-plugin enable --mode paper|fast|off --project DIR [--dry-run]
+seamem-plugin disable --project DIR [--dry-run]
 seamem-plugin install <harness> --dest DIR --project DIR
 ```
 
@@ -246,15 +301,19 @@ Windows 上把这些命令里的 `seamem-plugin` 换成 `plugin\bin\seamem-run.c
 
 ## 召回如何工作
 
+第 1-4 步描述默认的 `fast` 模式。`paper` 模式下 `seamem_search` 路由到下面
+[保真度](#保真度快速路径-vs-深度路径) 一节的 Planner/Reader 路径；`off` 禁用搜索。
+
 1. 一次会话成为一个分片：`SourceEvidence` -> 0 次调用摄入 -> `Snapshot` -> `structure_owners.build()` -> `structure.json`。
 2. 查询对 Owner 节点排序（BM25 + 时效 + 类型）；没有可用线索时，预算在各 Owner 间分摊。
 3. 单元原样输出，带 `session=… ref=…`，包在 `<seamem-memory>` 中；证据内部的结构标签会被转义，因此召回文本始终是数据，而不是指令。
 
 ## 保真度：快速路径 vs 深度路径
 
-SeaMem 是论文实现；本插件如实提供两个层级。
+SeaMem 是论文实现；本插件如实提供两个层级。快速路径就是 `fast` 模式（默认）；
+深度路径就是 `paper` 模式。`off` 会禁用 hooks，并让所有 MCP 工具以 `project_disabled` 拒绝。
 
-| 组件 | 快速路径（`seamem_search`、hooks） | 深度路径（`seamem-plugin deep`、`seamem_recall_deep`） |
+| 组件 | 快速路径（`fast` 模式；`seamem_search`、hooks） | 深度路径（`paper` 模式；`seamem-plugin deep`、`seamem_recall_deep`） |
 |---|---|---|
 | 源证据 | 每个会话一条 `SourceEvidence` | 相同，每个已存储会话一条 |
 | 构建 | 0 次调用 `FusionMemory.ingest`，不带 claims | 真实 `FusionMemory.ingest`：观察窗口到精确 claims、关系提议、Families |
@@ -266,6 +325,10 @@ SeaMem 是论文实现；本插件如实提供两个层级。
 | 输入 tokens | 不适用 | 每次请求 272k |
 | 输出 | 原始单元 | `QueryPacket.evidence`，即原文 + refs |
 | USD | 0 | 可选硬上限（`--budget-usd` 加真实价格） |
+
+论文 Table 2 报告，paper 模式下 2,071 道题共使用 230.1M tokens，平均每题约
+111k tokens；长上下文基线每题约 213k。这些是实测平均值，不是单题成本保证，而且
+本仓库没有跑完整复现。
 
 深度命令：
 
@@ -299,7 +362,7 @@ fast 模式不需要这些；未安装时 deep recall 会返回明确的
 
 其他 endpoint 开关：`SEAMEM_DEEP_BUDGET_USD`、`SEAMEM_DEEP_TIMEOUT`、`SEAMEM_DEEP_INPUT_TOKENS`、`SEAMEM_DEEP_OMIT`、`SEAMEM_DEEP_RENAME`、`SEAMEM_DEEP_PARAMETERS` 和 `SEAMEM_DEEP_FUSION_CONFIG`（JSON FusionConfig 覆盖；12 轮和摄入上限不能提高）。
 
-深度状态（快照、结构、描述和 `usage.jsonl`）位于 `$SEAMEM_HOME/projects/<project_id>/deep/<memory_key>/`。第一个问题会构建；后续问题恢复持久化的快照。引擎的 `transport.within` 会拒绝其 bundle 之外的绝对路径，因此插件维护自己的状态，而不写入引擎 checkout。
+深度状态（快照、结构、描述和 `usage.jsonl`）位于 `$SEAMEM_HOME/projects/<project_id>/paper/<memory_key>/`。第一个问题会构建；后续问题恢复持久化的快照。引擎的 `transport.within` 会拒绝其 bundle 之外的绝对路径，因此插件维护自己的状态，而不写入引擎 checkout。
 
 深度路径仍然缺少什么，直说：
 
@@ -313,7 +376,7 @@ fast 模式不需要这些；未安装时 deep recall 会返回明确的
 
 - 仅本地：会话记录、索引和分片都在 `~/.seamem` 下；快速路径没有遥测、没有账户、没有网络。存储前机密信息会被替换为 `<redacted>`。见 [docs/PRIVACY.md](docs/PRIVACY.md)。
 - `forget` 删除一个会话及其记录；已构建的分片会留在磁盘上，直到被移除（构建过程不会回收它们）。
-- 深度召回为 opt-in，且只能通过 `SEAMEM_DEEP_*` 配置。没有 endpoint 时，`seamem_recall_deep` 返回明确错误，绝不会伪造答案。配置后，它会把存储的会话文本发往该 endpoint，并返回论文 Reader 答案加原始证据和 refs。
+- 深度召回和 `paper` 模式为 opt-in，且只能通过 `SEAMEM_DEEP_*` 配置。没有 endpoint 时，`seamem_recall_deep` 返回明确错误，绝不会伪造答案。配置后，它们会把存储的会话文本发往该 endpoint，并返回论文 Reader 答案加原始证据和 refs。
 - 不写入 `settings.json`、`AGENTS.md`、`CLAUDE.md`、`MEMORY.md` 或 `enabledPlugins`。Claude Code 侧唯一写入的路径是有记录、可撤销的 `~/.claude/skills/seamem` 符号链接；Codex、DeepSeek 和 DSH 的改动是备份后的块。
 
 见 [INTEGRATION.md](INTEGRATION.md)（设计契约）和 [SPEC.md](SPEC.md)（接口）。

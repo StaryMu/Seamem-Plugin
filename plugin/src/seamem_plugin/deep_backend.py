@@ -135,26 +135,32 @@ class ChatBackend:
         return self._http(request)
 
     def _http(self, request: dict[str, Any]) -> Mapping[str, Any]:
+        import gzip
+        import http.client as http_client
         import urllib.error
         import urllib.request
 
         endpoint = _endpoint(self.settings.base_url)
         body = json.dumps(request, ensure_ascii=False, allow_nan=False).encode('utf-8')
         headers = {'Content-Type': 'application/json',
+                   'Accept-Encoding': 'identity',
                    'Authorization': 'Bearer ' + self.settings.api_key}
         last: Exception | None = None
         for attempt, delay in enumerate((*_RETRY_DELAYS, None)):
             try:
                 http = urllib.request.Request(endpoint, data=body, headers=headers, method='POST')
                 with urllib.request.urlopen(http, timeout=self.settings.timeout) as response:
-                    return json.loads(response.read())
+                    raw = response.read()
+                    if _gzip_encoded(response, raw):
+                        raw = gzip.decompress(raw)
+                    return json.loads(raw)
             except urllib.error.HTTPError as error:
                 raw = error.read()[:300]
                 last = DeepCallError(f'HTTP {error.code} from {endpoint}: {raw!r}')
                 if error.code not in _RETRYABLE or delay is None:
                     raise last from error
             except (urllib.error.URLError, TimeoutError, ConnectionError, OSError,
-                    json.JSONDecodeError) as error:
+                    EOFError, http_client.IncompleteRead, json.JSONDecodeError) as error:
                 last = DeepCallError(f'provider request failed: {type(error).__name__}: {error}')
                 if delay is None:
                     raise last from error
@@ -168,6 +174,36 @@ def _endpoint(base_url: str) -> str:
     if base.endswith('/chat/completions'):
         return base
     return base + '/chat/completions'
+
+
+_GZIP_MAGIC = b'\x1f\x8b'
+
+
+def _header(headers: Any, name: str) -> str:
+    """Case-insensitive header lookup for HTTPMessage objects and plain mappings."""
+    if headers is None:
+        return ''
+    getter = getattr(headers, 'get', None)
+    if callable(getter):
+        value = getter(name)
+        if value is None:
+            value = getter(name.lower())
+        if value is not None:
+            return str(value)
+    try:
+        for key, value in headers.items():
+            if str(key).lower() == name.lower() and value is not None:
+                return str(value)
+    except (AttributeError, TypeError):
+        pass
+    return ''
+
+
+def _gzip_encoded(response: Any, raw: Any) -> bool:
+    """Detect gzip by magic bytes or header; the local gateway may omit the header."""
+    if isinstance(raw, (bytes, bytearray)) and bytes(raw[:2]) == _GZIP_MAGIC:
+        return True
+    return 'gzip' in _header(getattr(response, 'headers', None), 'Content-Encoding').lower()
 
 
 def _content_text(response: Mapping[str, Any], logical: str) -> str:

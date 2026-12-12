@@ -225,10 +225,11 @@ class ProxyHandler(BaseHTTPRequestHandler):
         return payload, True
 
     def _memory_block(self, query: str) -> str:
-        """Recall for injection; a disabled project config stays inert."""
+        """Recall for injection; only an enabled ``fast`` project may inject."""
         try:
             cfg = self._config()
-            if cfg is not None and not getattr(cfg, 'enabled', False):
+            if cfg is not None and (not getattr(cfg, 'enabled', False)
+                                    or getattr(cfg, 'mode', 'fast') != 'fast'):
                 return ''
             state = self.server.state or (Path(cfg.state_dir) if cfg is not None else None)
             loaded = shards.load_shards(state) if state is not None else []
@@ -319,7 +320,8 @@ class ProxyHandler(BaseHTTPRequestHandler):
         if not records:
             return
         cfg = self._config()
-        if cfg is not None and not getattr(cfg, 'enabled', False):
+        if cfg is not None and (not getattr(cfg, 'enabled', False)
+                                or getattr(cfg, 'mode', 'fast') == 'off'):
             logger.info('ingest skipped: project is not enabled')
             return
         db_path = cfg.db_path if cfg is not None else None

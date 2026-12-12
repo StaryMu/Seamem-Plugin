@@ -89,7 +89,7 @@ def _gate(event: Mapping[str, Any], name: str) -> config.Config | None:
     root = _cwd(event)
     harness = (os.environ.get('SEAMEM_HARNESS') or DEFAULT_HARNESS).strip() or DEFAULT_HARNESS
     cfg = config.find_or_enable(root, harness)
-    if cfg is None or not cfg.enabled:
+    if cfg is None or not cfg.enabled or cfg.mode == 'off':
         return None
     if name not in config.events_for(cfg):
         return None
@@ -107,6 +107,8 @@ def _session_start(event: Mapping[str, Any]) -> dict[str, Any]:
     transcript = _transcript(event)
     session_id = _session_id(event, transcript)
     if _ingest(cfg, transcript, session_id) is None:
+        return {}
+    if cfg.mode == 'paper':
         return {}
     return _context('SessionStart', _card(cfg))
 
@@ -147,6 +149,8 @@ def _user_prompt_submit(event: Mapping[str, Any]) -> dict[str, Any]:
         return {}
     if len(prompt) < cfg.min_prompt_chars:
         return {}
+    if cfg.mode == 'paper':
+        return _pointer_context() if _pointer_needed(cfg, prompt) else {}
     if config.profile_for(cfg) == 'minimal':
         return _pointer_context() if _pointer_needed(cfg, prompt) else {}
     state_path = Path(cfg.state_dir) / 'state.json'

@@ -166,7 +166,7 @@ def cmd_install(args: argparse.Namespace) -> int:
         return 0
     result = install.install(args.harness, dest=args.dest, apply=args.apply, no_apply=args.no_apply,
                              project=args.project, dry_run=args.dry_run, config=args.config,
-                             watch=bool(args.watch and not args.no_watch))
+                             watch=bool(args.watch and not args.no_watch), mode=args.mode)
     print(json.dumps(result, indent=2, ensure_ascii=False) if args.dry_run else '\n'.join(result['summary']))
     return 0
 
@@ -199,16 +199,31 @@ def _toggle(args: argparse.Namespace, enabled: bool) -> int:
     project = Path(args.project or os.environ.get('SEAMEM_PROJECT') or os.getcwd()).expanduser().resolve()
     state_dir = Path(config.state_dir_for(project))
     target = state_dir / 'config.json'
-    profile = os.environ.get('SEAMEM_HOOK_PROFILE', 'standard')
+    # find() reads without creating state; only a live toggle may load().
+    current = (config.find(str(project)) if args.dry_run
+               else config.load(str(project), args.harness))
+    requested = getattr(args, 'mode', None)
+    mode = requested or (current.mode if current is not None and enabled
+                         and current.mode in config.MODES and current.mode != 'off'
+                         else 'fast')
+    if not enabled or mode == 'off':
+        mode, enabled = 'off', False
+    if mode not in config.MODES:
+        raise SystemExit(f'unknown mode {mode!r}; choose paper, fast or off')
     if args.dry_run:
+        if current is not None:
+            profile = config.profile_for(current)
+        else:
+            chosen = (os.environ.get('SEAMEM_HOOK_PROFILE') or '').strip().lower()
+            profile = chosen if chosen in config.PROFILE_EVENTS else 'minimal'
         print(json.dumps({'project_root': str(project), 'state_dir': str(state_dir),
-                          'config': str(target), 'enabled': enabled,
+                          'config': str(target), 'enabled': enabled, 'mode': mode,
                           'hook_profile': profile, 'dry_run': True}, ensure_ascii=False))
         return 0
-    updated = config.update(config.load(str(project), args.harness), enabled=enabled)
+    updated = config.update(current, enabled=enabled, mode=mode)
     print(json.dumps({'project_root': updated.project_root, 'state_dir': updated.state_dir,
-                      'enabled': updated.enabled, 'hook_profile': updated.hook_profile},
-                     ensure_ascii=False))
+                      'enabled': updated.enabled, 'mode': updated.mode,
+                      'hook_profile': updated.hook_profile}, ensure_ascii=False))
     return 0
 
 
@@ -295,6 +310,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from . import config
+
     parser = argparse.ArgumentParser(prog='seamem-plugin', description=__doc__)
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument('--project', default=None, help='project root (default: cwd or $SEAMEM_PROJECT)')
@@ -374,6 +391,8 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument('--no-apply', action='store_true', help='sandbox only; no live harness change')
     install.add_argument('--dry-run', action='store_true', help='print the exact plan and write nothing')
     install.add_argument('--config', default=None, help='deepseek: explicit config file to set base_url in')
+    install.add_argument('--mode', choices=config.MODES, default=None,
+                         help='retrieval mode for this project (default: fast)')
     watch = install.add_mutually_exclusive_group()
     watch.add_argument('--watch', action='store_true',
                        help='codex/dsh: write the background ingest service (add --apply to load it)')
@@ -407,6 +426,7 @@ def build_parser() -> argparse.ArgumentParser:
     doctor_parser.set_defaults(func=cmd_doctor)
 
     enable = sub.add_parser('enable', parents=[common], help='opt one project into SeaMem hooks')
+    enable.add_argument('--mode', choices=config.MODES, default=None)
     enable.add_argument('--dry-run', action='store_true')
     enable.set_defaults(func=cmd_enable)
 

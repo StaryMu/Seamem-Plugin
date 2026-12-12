@@ -55,9 +55,13 @@ function Try-InstallUv {
     if ($env:SEAMEM_INSTALL_UV -ne '1') { return }
     if (Test-Path -LiteralPath $VenvPython) { return }
     if (Get-Command uv -ErrorAction SilentlyContinue) { return }
-    Write-Host 'installing uv from https://astral.sh/uv/ (optional)'
+    $uvTimeout = 0
+    if (-not [int]::TryParse([string]$env:SEAMEM_UV_DOWNLOAD_TIMEOUT, [ref]$uvTimeout) -or $uvTimeout -le 0) {
+        $uvTimeout = 120
+    }
+    Write-Host "installing uv from https://astral.sh/uv/ (optional, timeout ${uvTimeout}s)"
     try {
-        Invoke-RestMethod -Uri 'https://astral.sh/uv/install.ps1' | Invoke-Expression
+        Invoke-RestMethod -Uri 'https://astral.sh/uv/install.ps1' -TimeoutSec $uvTimeout | Invoke-Expression
     } catch {
         Write-Warning "uv install failed: $($_.Exception.Message)"
     }
