@@ -84,16 +84,22 @@ class RecallWiringTests(unittest.TestCase):
         store.__enter__.return_value = store
         return mock.patch.object(deep_recall, 'Store', return_value=store)
 
+    def _stats_patch(self):
+        return mock.patch.object(
+            paper_runtime, 'record_stats',
+            return_value={'records': 1, 'sessions': 1, 'chars': 10})
+
     def test_records_are_loaded_before_the_deadline_check(self) -> None:
         stderr = io.StringIO()
         with mock.patch.dict(os.environ, {**DEEP_ENV, 'SEAMEM_DEEP_MAX_SECONDS': '5'},
                              clear=False), \
                 mock.patch.object(deep_recall.config_module, 'load', return_value=self.cfg), \
                 self._store_patch(), \
+                self._stats_patch(), \
                 mock.patch.object(paper_runtime, 'load_records', return_value=['record']), \
                 mock.patch.object(paper_runtime, 'load') as load, \
                 mock.patch.object(deep_recall.time, 'monotonic',
-                                  side_effect=[0.0, 1.0, 9.0]), \
+                                  side_effect=[0.0, 1.0, 2.0, 9.0]), \
                 contextlib.redirect_stderr(stderr):
             with self.assertRaises(deep_recall.DeepRecallError) as caught:
                 deep_recall.recall('why sqlite?')
@@ -108,6 +114,7 @@ class RecallWiringTests(unittest.TestCase):
         with mock.patch.dict(os.environ, DEEP_ENV, clear=False), \
                 mock.patch.object(deep_recall.config_module, 'load', return_value=self.cfg), \
                 self._store_patch(), \
+                self._stats_patch(), \
                 mock.patch.object(paper_runtime, 'load_records', return_value=['record']), \
                 mock.patch.object(paper_runtime, 'load',
                                   side_effect=paper_runtime.PaperRuntimeUnavailable('missing')), \
@@ -123,6 +130,7 @@ class RecallWiringTests(unittest.TestCase):
         with mock.patch.dict(os.environ, DEEP_ENV, clear=False), \
                 mock.patch.object(deep_recall.config_module, 'load', return_value=self.cfg), \
                 self._store_patch(), \
+                self._stats_patch(), \
                 mock.patch.object(paper_runtime, 'load_records', return_value=[]), \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             with self.assertRaises(deep_recall.DeepRecallUnavailable):

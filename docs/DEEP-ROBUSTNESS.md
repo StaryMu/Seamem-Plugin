@@ -5,6 +5,55 @@ OpenAI-compatible endpoint and an existing store, it spends real provider
 calls, and it is not an install smoke test. The fast path and `doctor` checks
 remain the install verification surface.
 
+## Store-size guard
+
+Paper construction materializes every stored record before the first model
+call, so its local build volume grows with the whole store, not with the number
+of model calls. Two limits are checked before records are materialized:
+
+- `SEAMEM_DEEP_MAX_RECORDS` (default `100000`): maximum stored record count.
+- `SEAMEM_DEEP_MAX_CHARS` (default `268435456`, 256 million characters): maximum total source
+  characters across the selected records.
+
+Exceeding either limit raises `DeepRecallTooLarge` before any model call runs.
+The error reports the observed record count and character total, the limit that
+was crossed, and the remedies: scope the run (`--max-sessions`, `--since`),
+ingest less history, or, deliberately, set `SEAMEM_DEEP_ALLOW_LARGE=1`. That
+override disables the guard for the run and logs a warning; it does not change
+`--max-construction-calls`.
+
+`--max-construction-calls` caps model calls only. It does not bound the local
+descriptor and source volume; this guard does.
+
+Field report (a measured report from one deployment, not a CI benchmark): on a
+store with 539,918 records, full-store paper construction wrote about 537MB of
+descriptor and about 74MB of sources before the first model call. Fast mode is
+unaffected, because it never runs paper construction.
+
+## Scoped construction
+
+Full paper construction reads the entire project store. To build over a
+bounded subset instead, scope the deep run:
+
+```bash
+seamem-plugin deep --query "why did we replace redis with sqlite?" \
+  --project . --max-sessions 500 --since 2026-01-01T00:00:00Z
+```
+
+- `--max-sessions N` limits construction to at most `N` stored sessions.
+- `--since ISO8601` keeps only sessions at or after the given timestamp.
+- The `seamem_recall_deep` MCP tool accepts the same scope (`max_sessions`,
+  `since`).
+
+Scoped construction is **not** full-history paper construction: the memory is
+built from, and answers over, only the selected subset. The applied scope is
+recorded in the construction receipt, and different scopes produce different
+memory keys, so each scope stores its own paper artifacts under
+`$SEAMEM_HOME/projects/<project_id>/paper/<memory_key>/`.
+
+Scoping is the recommended remedy for a large main store: keep the main store
+on `fast` mode and run paper deep only on a smaller, scoped subset.
+
 ## gzip provider responses
 
 Some local OpenAI-compatible gateways ignore `Accept-Encoding` and always
@@ -50,17 +99,31 @@ messages, or API keys are written. Construction then raises
 artifact path. Deep construction fails closed rather than producing a memory
 from an unvalidated response.
 
-## Soft deadline
+## Soft deadline and phase boundaries
 
 `SEAMEM_DEEP_MAX_SECONDS` sets an opt-in wall-clock budget. It is a soft
-deadline: checks run only between phases (after records load, after paper
-modules load, after construction, and after Planner/Reader), and in-flight
-requests are never interrupted. If construction crosses the budget, all of its
-remaining calls (up to `--max-construction-calls`, default `128`) still run
-before the next check fails; if the question phase crosses it, all remaining
-Planner/Reader calls (up to the 40-call question cap) still run. The failure is
-reported as `DeepRecallError` naming the phase. This is not a per-request
-timeout; `SEAMEM_DEEP_TIMEOUT` bounds one HTTP request.
+deadline: checks run at phase boundaries, and a request that is already in
+flight is never interrupted.
+
+Construction checks the budget between its local phases: sources, ingest,
+structure and descriptions. Crossing it there stops the build before the next
+phase starts and raises `DeepRecallError` naming the phase. A single monolithic
+local step still cannot be interrupted while it runs, and an in-flight model
+call always finishes.
+
+Outside construction, checks remain at records load, paper-module load,
+construction end and Planner/Reader end. The question phase keeps its broader
+boundary: if Planner/Reader crosses the budget, all remaining Planner/Reader
+calls (up to the 40-call question cap) still run before the failure is
+reported. This is not a per-request timeout; `SEAMEM_DEEP_TIMEOUT` bounds one
+HTTP request.
+
+## Interrupted builds
+
+Construction artifacts are published atomically, and the completion receipt
+(`COMPLETE.json`) is written last, after every artifact hash is recorded. A
+build that stops at a phase boundary leaves no restorable memory, so the next
+run rebuilds that memory key instead of restoring a partial one.
 
 ## Construction limits
 
@@ -71,4 +134,5 @@ timeout; `SEAMEM_DEEP_TIMEOUT` bounds one HTTP request.
   the minimum of this value and the paper profile's `input_limit`.
 
 These limits are unchanged from the paper configuration; deep recall does not
-raise or bypass them.
+raise or bypass them. They bound model calls only. The local build volume is
+bounded separately by `SEAMEM_DEEP_MAX_RECORDS` and `SEAMEM_DEEP_MAX_CHARS`.

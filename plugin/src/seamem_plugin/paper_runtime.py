@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections import Counter
 import copy
 from dataclasses import asdict, dataclass, is_dataclass
+from datetime import datetime, timezone
 import hashlib
 import json
 import logging
@@ -29,7 +30,7 @@ import re
 import shutil
 import sys
 from types import ModuleType
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from .config import write_atomic
 from .deep_backend import (ChatBackend, DeepConfigError, DeepError, DeepSettings,
@@ -319,13 +320,101 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def load_records(store: Any) -> list[Record]:
-    """Every stored record for the project, grouped in transcript order."""
+def resolve_scope(*, max_sessions: int | None = None,
+                  since: str | None = None) -> tuple[int | None, str | None]:
+    """Validate and normalize the record-scope selectors.
+
+    ``max_sessions`` must be a positive integer.  ``since`` must be an ISO 8601
+    timestamp (date-only values and a trailing ``Z`` are accepted); it is
+    normalized to UTC ``YYYY-MM-DDTHH:MM:SSZ``, the exact form the store writes
+    into ``sessions.started_at``, so SQLite's text comparison stays
+    chronological.
+    """
+    if max_sessions is not None:
+        if isinstance(max_sessions, bool):
+            raise DeepConfigError(
+                f'max_sessions must be a positive integer, got {max_sessions!r}')
+        try:
+            value = int(max_sessions)
+        except (TypeError, ValueError) as error:
+            raise DeepConfigError(
+                f'max_sessions must be a positive integer, got {max_sessions!r}') from error
+        if value < 1:
+            raise DeepConfigError(f'max_sessions must be at least 1, got {max_sessions!r}')
+        max_sessions = value
+    if since is not None:
+        if not isinstance(since, str) or not since.strip():
+            raise DeepConfigError(f'since must be an ISO 8601 timestamp, got {since!r}')
+        cleaned = since.strip()
+        if cleaned.endswith(('Z', 'z')):
+            cleaned = cleaned[:-1] + '+00:00'
+        try:
+            moment = datetime.fromisoformat(cleaned)
+        except ValueError as error:
+            raise DeepConfigError(
+                f'since must be an ISO 8601 timestamp, got {since!r}') from error
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        since = moment.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    return max_sessions, since
+
+
+def _scope_clause(max_sessions: int | None, since: str | None) -> tuple[str, tuple[Any, ...]]:
+    """The shared ``WHERE`` tail used by both scoped stats and record loading."""
+    clauses: list[str] = []
+    params: list[Any] = []
+    if max_sessions is not None:
+        # "Latest" is sessions.started_at (UTC ISO-8601, written when the
+        # session row is first seen), then sessions.id for equal timestamps.
+        clauses.append(
+            's.id IN (SELECT id FROM sessions ORDER BY started_at DESC, id DESC LIMIT ?)')
+        params.append(max_sessions)
+    if since is not None:
+        clauses.append('s.started_at >= ?')
+        params.append(since)
+    if not clauses:
+        return '', ()
+    return ' WHERE ' + ' AND '.join(clauses), tuple(params)
+
+
+def record_stats(store: Any, *, max_sessions: int | None = None,
+                 since: str | None = None) -> dict[str, int]:
+    """Count records, sessions and characters over exactly the loading scope.
+
+    SQL aggregates only: no record text leaves SQLite, so this is safe to call
+    on a store too large to materialize.  ``max_sessions`` and ``since`` are the
+    same selectors as :func:`load_records` and apply identically.
+    """
+    max_sessions, since = resolve_scope(max_sessions=max_sessions, since=since)
+    where, params = _scope_clause(max_sessions, since)
+    row = store.db.execute(
+        'SELECT COUNT(*) AS records, COUNT(DISTINCT r.session_key) AS sessions, '
+        'COALESCE(SUM(length(r.text)), 0) AS chars '
+        'FROM records r JOIN sessions s ON s.id = r.session_key' + where, params).fetchone()
+    return {'records': int(row['records'] or 0), 'sessions': int(row['sessions'] or 0),
+            'chars': int(row['chars'] or 0)}
+
+
+def load_records(store: Any, *, max_sessions: int | None = None,
+                 since: str | None = None) -> list[Record]:
+    """Stored records for the project, grouped in transcript order.
+
+    With neither selector this returns the whole store, exactly as before.
+    ``max_sessions=N`` keeps only the N latest sessions: "latest" is ordered by
+    ``sessions.started_at`` descending (the UTC ISO-8601 timestamp the store
+    writes when the session row is first seen; an empty value sorts last), then
+    by ``sessions.id`` descending for equal timestamps.  ``since=ISO8601`` keeps
+    sessions whose ``started_at`` is at or after that instant (normalized to
+    UTC; a session with an empty ``started_at`` never matches).  Both selectors
+    intersect.
+    """
+    max_sessions, since = resolve_scope(max_sessions=max_sessions, since=since)
+    where, params = _scope_clause(max_sessions, since)
     rows = store.db.execute(
         'SELECT s.harness, s.session_id, r.entry_id, r.seq, r.kind, r.speaker, r.ts, '
         'r.cwd, r.text, r.files, r.redacted FROM records r '
-        'JOIN sessions s ON s.id = r.session_key '
-        'ORDER BY s.harness, s.session_id, r.seq, r.id').fetchall()
+        'JOIN sessions s ON s.id = r.session_key' + where +
+        ' ORDER BY s.harness, s.session_id, r.seq, r.id', params).fetchall()
     records: list[Record] = []
     for row in rows:
         records.append(Record(
@@ -497,8 +586,55 @@ def _source_rows(records: Sequence[Record]) -> tuple[list[dict[str, Any]], list[
     return sources, summaries
 
 
+def _maybe_int(value: Any) -> int | None:
+    return None if value is None else int(value)
+
+
+def _scope_record(scope: Mapping[str, Any] | None,
+                  records: Sequence[Record]) -> dict[str, Any]:
+    """The effective construction scope, always carrying all five keys.
+
+    A caller that already ran :func:`record_stats` passes the observed counts;
+    a direct caller gets them derived from the records about to be built.  The
+    selectors stay ``None`` for a full-store build so the record is explicit
+    about what the source set covers.
+    """
+    given: Mapping[str, Any] = scope or {}
+    return {
+        'max_sessions': given.get('max_sessions'),
+        'since': given.get('since'),
+        'records': (_maybe_int(given.get('records')) if given.get('records') is not None
+                    else len(records)),
+        'sessions': (_maybe_int(given.get('sessions')) if given.get('sessions') is not None
+                     else len({(row.harness, row.session_id) for row in records})),
+        'chars': (_maybe_int(given.get('chars')) if given.get('chars') is not None
+                  else sum(len(row.text or '') for row in records)),
+    }
+
+
+def _restored_scope(receipt: Mapping[str, Any],
+                    sources: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Scope from a COMPLETE.json receipt; pre-scope receipts get best-effort counts."""
+    raw = receipt.get('scope')
+    if isinstance(raw, Mapping):
+        return {key: (_maybe_int(raw.get(key)) if key in ('records', 'sessions', 'chars')
+                      else raw.get(key))
+                for key in ('max_sessions', 'since', 'records', 'sessions', 'chars')}
+    return {'max_sessions': None, 'since': None,
+            'records': _maybe_int(receipt.get('records')),
+            'sessions': len(sources),
+            'chars': sum(len(str(row.get('raw_text') or '')) for row in sources)}
+
+
+def _checkpoint(check: Callable[[str], None] | None, stage: str) -> None:
+    """Report one construction boundary so a caller deadline can interrupt."""
+    if check is not None:
+        check(stage)
+
+
 def _memory_key(modules: PaperModules, sources: Sequence[Mapping[str, Any]],
-                config: Mapping[str, Any], model: str) -> str:
+                config: Mapping[str, Any], model: str,
+                scope: Mapping[str, Any] | None = None) -> str:
     payload = {
         'sources': [dict(source_id=row['source_id'], source_version=row['source_version'],
                          text_sha256=hashlib.sha256(row['raw_text'].encode('utf-8')).hexdigest(),
@@ -507,6 +643,9 @@ def _memory_key(modules: PaperModules, sources: Sequence[Mapping[str, Any]],
         'config': dict(config), 'model': model,
         'paper_code_version': _code_version(modules),
     }
+    selectors = {key: (scope or {}).get(key) for key in ('max_sessions', 'since')}
+    if any(value is not None for value in selectors.values()):
+        payload['scope'] = selectors
     blob = json.dumps(payload, sort_keys=True, ensure_ascii=False, allow_nan=False)
     return hashlib.sha256(blob.encode('utf-8')).hexdigest()[:16]
 
@@ -533,10 +672,11 @@ def _construction_record(descriptor: Mapping[str, Any], snapshot: Mapping[str, A
                          artifact: Mapping[str, Any], views: Mapping[str, Any],
                          details: Mapping[str, Any], ingest: Mapping[str, Any],
                          memory_key: str, workdir: Path, mode: str, records: int,
-                         description_calls: int, schema_retries: int = 0) -> dict[str, Any]:
+                         description_calls: int, schema_retries: int = 0,
+                         scope: Mapping[str, Any] | None = None) -> dict[str, Any]:
     return {
         'mode': mode, 'memory_key': memory_key, 'work_dir': str(workdir),
-        'path': 'paper', 'records': int(records),
+        'path': 'paper', 'records': int(records), 'scope': dict(scope or {}),
         'sources': len(snapshot.get('sources') or ()),
         'claims': len(snapshot.get('claims') or ()),
         'relation_proposals': len(snapshot.get('relation_proposals') or ()),
@@ -580,6 +720,7 @@ def _memory_from_files(modules: PaperModules, workdir: Path, context_id: str,
                        receipt: Mapping[str, Any], restored: bool) -> PaperMemory:
     folder = workdir / 'contexts' / context_id
     descriptor = _read_json(workdir / 'descriptor.json')
+    payload_sources = list((descriptor.get('payload') or {}).get('sources') or ())
     snapshot = _read_json(folder / 'snapshot.json')
     artifact = _read_json(folder / 'structure.json')
     views = _read_json(folder / 'descriptions.json')
@@ -599,7 +740,8 @@ def _memory_from_files(modules: PaperModules, workdir: Path, context_id: str,
         descriptor, snapshot, artifact, views, details, ingest, context_id, workdir,
         'restored' if restored else 'built', int(receipt.get('records') or 0),
         int(receipt.get('description_calls') or 0),
-        int(receipt.get('schema_retries') or 0))
+        int(receipt.get('schema_retries') or 0),
+        scope=_restored_scope(receipt, payload_sources))
     return PaperMemory(modules=modules, workdir=workdir, context=context,
                        descriptor_path=workdir / 'descriptor.json', profile=profile,
                        fusion_config=config, record=record, restored=restored)
@@ -607,7 +749,9 @@ def _memory_from_files(modules: PaperModules, workdir: Path, context_id: str,
 
 def build(modules: PaperModules, records: Sequence[Record], *, state_dir: str | Path,
           settings: DeepSettings, ledger: UsageLedger,
-          construction_calls: int = 128, force: bool = False) -> PaperMemory:
+          construction_calls: int = 128, force: bool = False,
+          scope: Mapping[str, Any] | None = None,
+          check: Callable[[str], None] | None = None) -> PaperMemory:
     """Build or reuse the paper memory for these stored records.
 
     ``runner.build``'s CLI shell is bound to ``ROOT``/``data/membership.json``,
@@ -616,13 +760,23 @@ def build(modules: PaperModules, records: Sequence[Record], *, state_dir: str | 
     the same order -- ``runner.ingest_memory``, the paper ``source_spans`` and
     ``structure_owners.build``, then ``runner.descriptions`` -- and writes the
     same snapshot/restore/structure/descriptions artifact set.
+
+    ``scope`` records which record scope the caller loaded (``max_sessions``,
+    ``since`` and the observed ``records``/``sessions``/``chars``) in the
+    construction record and ``COMPLETE.json``; scoped source sets get their own
+    memory key and are never served a full-store cache entry.  ``check`` is
+    called at ``construction/sources``, ``construction/ingest``,
+    ``construction/structure`` and ``construction/descriptions`` so a caller
+    deadline can interrupt the local build between phases.
     """
     if not records:
         raise PaperConstructionError('no stored records to construct a paper memory from')
     profile = _profile(modules, settings.model)
     config = _config(modules, construction_calls)
+    scope_record = _scope_record(scope, records)
     sources, summaries = _source_rows(records)
-    context_id = _memory_key(modules, sources, config, settings.model)
+    _checkpoint(check, 'construction/sources')
+    context_id = _memory_key(modules, sources, config, settings.model, scope_record)
     workdir = Path(state_dir) / 'paper' / context_id
     folder = workdir / 'contexts' / context_id
     if getattr(ledger, 'log_path', None) is None:
@@ -656,6 +810,7 @@ def build(modules: PaperModules, records: Sequence[Record], *, state_dir: str | 
             memory = modules.runner.ingest_memory(descriptor, backend, kernels)
         except modules.transport.Stopped as error:
             raise PaperConstructionError(f'paper construction stopped: {error}') from error
+        _checkpoint(check, 'construction/ingest')
         snapshot = memory.snapshot
         if not snapshot.claims:
             raise PaperConstructionError(
@@ -669,6 +824,7 @@ def build(modules: PaperModules, records: Sequence[Record], *, state_dir: str | 
         artifact = structure_owners.build(snapshot, kernels, stage('owner'),
                                           section_spans=spans)
         _write_json(folder / 'structure.json', artifact)
+        _checkpoint(check, 'construction/structure')
         binding = dict(snapshot_path=str(folder / 'snapshot.json'),
                        snapshot_hash=snapshot.snapshot_hash,
                        config=descriptor['config'], ingest=memory.ingest_receipt)
@@ -691,6 +847,7 @@ def build(modules: PaperModules, records: Sequence[Record], *, state_dir: str | 
             raise PaperConstructionError(f'paper description step stopped: {error}') from error
         except ValueError as error:
             raise PaperConstructionError(f'paper description binding failed: {error}') from error
+        _checkpoint(check, 'construction/descriptions')
         _write_json(folder / 'descriptions.json', views)
         _write_json(folder / 'construction-details.json', details)
         files = {}
@@ -700,6 +857,7 @@ def build(modules: PaperModules, records: Sequence[Record], *, state_dir: str | 
                      folder / 'descriptions.json', folder / 'construction-details.json'):
             files[path.relative_to(workdir).as_posix()] = _sha256_file(path)
         receipt = dict(memory_key=context_id, records=len(records),
+                       scope=scope_record,
                        description_calls=calls.calls, schema_retries=calls.schema_retries,
                        files=files,
                        snapshot_hash=snapshot.snapshot_hash,

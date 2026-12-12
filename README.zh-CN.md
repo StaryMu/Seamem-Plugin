@@ -183,6 +183,24 @@ Paper 模式的成本直说：论文 Table 2 报告，2,071 道题共使用 230.
 每题约 111k tokens；长上下文基线每题约 213k。这是论文的实测平均值，不是单题成本
 保证，而且本仓库没有跑完整的 2,071 题复现。
 
+### 大存储与限定范围的深度构建
+
+论文构建会在第一次模型调用前加载整个存储，因此本地构建量随存储增长。
+`SEAMEM_DEEP_MAX_RECORDS`（默认 `100000`）和 `SEAMEM_DEEP_MAX_CHARS`（默认
+`268435456`，即 2.56 亿字符）在记录被物化之前检查；任一超限都会抛出
+`DeepRecallTooLarge`，带上观测值、限制和补救办法；`SEAMEM_DEEP_ALLOW_LARGE=1`
+可显式跳过该保护并给出警告。
+
+用 `seamem-plugin deep --max-sessions N` 和/或 `--since ISO8601` 在限定子集上构建
+（`seamem_recall_deep` MCP 工具同样支持）。范围会记入构建回执，不同范围产生不同
+memory key；这**不是**全量历史论文构建。构建也可通过 `SEAMEM_DEEP_MAX_SECONDS`
+在阶段边界（sources、ingest、structure、descriptions）中断，但正在进行的模型
+调用无法中断。
+
+建议：大主存储保持 `fast` 模式，paper deep 只跑限定子集。
+`--max-construction-calls` 只限制模型调用，不限制本地构建量。细节见
+[docs/DEEP-ROBUSTNESS.md](docs/DEEP-ROBUSTNESS.md)。
+
 ## 新项目默认开关
 
 全新安装会写入 `~/.seamem/settings.json`，其中 `auto_enable_new_projects: true`。新项目第一次被 hook 或 MCP 触及时，会自动创建 `enabled: true`、`minimal` profile、`fast` 模式的配置，所以新项目不需要再次安装就默认开启。这个开关不会改动已有项目。切换命令：

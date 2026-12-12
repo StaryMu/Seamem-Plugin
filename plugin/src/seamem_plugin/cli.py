@@ -16,6 +16,17 @@ from .health import doctor  # re-exported for tests and callers
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 
 
+def _positive_int(text: str) -> int:
+    """argparse type for a strictly positive integer."""
+    try:
+        value = int(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f'expected a positive integer, got {text!r}') from error
+    if value < 1:
+        raise argparse.ArgumentTypeError(f'expected a positive integer, got {text!r}')
+    return value
+
+
 def _config(project: str | None = None, harness: str | None = None):
     from . import config
 
@@ -137,7 +148,8 @@ def cmd_deep(args: argparse.Namespace) -> int:
     result = deep_recall.recall(
         args.query, project=args.project, harness=args.harness,
         budget_calls=args.budget_calls, budget_usd=args.budget_usd,
-        max_construction_calls=args.max_construction_calls)
+        max_construction_calls=args.max_construction_calls,
+        max_sessions=args.max_sessions, since=args.since)
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
     else:
@@ -376,6 +388,10 @@ def build_parser() -> argparse.ArgumentParser:
     deep.add_argument('--budget-usd', type=float, default=None,
                       help='hard USD ceiling; needs SEAMEM_DEEP_PRICE_INPUT/OUTPUT')
     deep.add_argument('--max-construction-calls', type=int, default=None)
+    deep.add_argument('--max-sessions', type=_positive_int, default=None,
+                      help='build from only the N latest stored sessions (by session start)')
+    deep.add_argument('--since', default=None,
+                      help='build from sessions that started at or after this ISO 8601 time')
     deep.add_argument('--json', action='store_true')
     deep.set_defaults(func=cmd_deep)
 

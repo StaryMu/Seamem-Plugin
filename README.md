@@ -258,6 +258,27 @@ per question for the long-context baseline. That is the paper's measured
 average, not a guaranteed cost for any single question, and the full
 2,071-question reproduction has not been run in this repository.
 
+### Large stores and scoped deep construction
+
+Paper construction loads the whole store before its first model call, so its
+local build volume grows with the store. `SEAMEM_DEEP_MAX_RECORDS` (default
+`100000`) and `SEAMEM_DEEP_MAX_CHARS` (default `268435456`, 256 million characters) are checked
+before records are materialized; exceeding either raises `DeepRecallTooLarge`
+with the observed value, the limit and remedies, and `SEAMEM_DEEP_ALLOW_LARGE=1`
+overrides the guard with a warning.
+
+Build over a bounded subset with `seamem-plugin deep --max-sessions N` and/or
+`--since ISO8601` (also on the `seamem_recall_deep` MCP tool). The scope is
+recorded in the construction receipt, and different scopes produce different
+memory keys; this is not full-history paper construction. Construction is also
+interruptible at its phase boundaries (sources, ingest, structure, descriptions)
+through `SEAMEM_DEEP_MAX_SECONDS`, though an in-flight model call cannot be
+interrupted.
+
+Recommended: keep a large main store on `fast` mode, and run paper deep only on
+a scoped subset. `--max-construction-calls` caps model calls, not local build
+volume. Details: [docs/DEEP-ROBUSTNESS.md](docs/DEEP-ROBUSTNESS.md).
+
 ## New-project default
 
 A fresh install writes `~/.seamem/settings.json` with

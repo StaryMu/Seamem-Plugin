@@ -7,7 +7,7 @@
       "name": "seamem",
       "source": "./plugin",
       "description": "Recall past session transcripts as original text with provenance. Zero model calls in the fast path; structured Owner reads over SeaMem snapshots.",
-      "version": "2.2.2"
+      "version": "2.2.3"
     }
   ]
 }

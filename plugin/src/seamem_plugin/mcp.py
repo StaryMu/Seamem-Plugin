@@ -173,6 +173,17 @@ _TOOLS: tuple[dict[str, Any], ...] = (
                     'minimum': 0,
                     'description': 'Optional hard USD ceiling for the whole invocation.',
                 },
+                'max_sessions': {
+                    'type': 'integer',
+                    'minimum': 1,
+                    'description': ('Build from only the N latest stored sessions (by session '
+                                    'start); narrows both the size guard and construction.'),
+                },
+                'since': {
+                    'type': 'string',
+                    'description': ('Build from sessions that started at or after this ISO 8601 '
+                                    'timestamp; combines with max_sessions.'),
+                },
             },
             'required': ['question'],
             'additionalProperties': False,
@@ -341,6 +352,20 @@ def _seamem_recall_deep(arguments: Mapping[str, Any]) -> tuple[str, bool]:
         }
         return json.dumps(payload, ensure_ascii=False, indent=2), True
     budget_calls = _clamp_int(arguments.get('budget_calls', 40), default=40, low=1, high=40)
+    max_sessions = None
+    raw_sessions = arguments.get('max_sessions')
+    if raw_sessions is not None:
+        try:
+            max_sessions = int(raw_sessions)
+        except (TypeError, ValueError) as exc:
+            raise ValueError('max_sessions must be a positive integer') from exc
+        if max_sessions < 1:
+            raise ValueError('max_sessions must be a positive integer')
+    since = arguments.get('since')
+    if since is not None:
+        if not isinstance(since, str) or not since.strip():
+            raise ValueError('since must be an ISO 8601 timestamp string')
+        since = since.strip()
     raw_usd = arguments.get('budget_usd')
     budget_usd = None
     if raw_usd is not None:
@@ -352,7 +377,8 @@ def _seamem_recall_deep(arguments: Mapping[str, Any]) -> tuple[str, bool]:
             raise ValueError('budget_usd must not be negative')
     try:
         result = deep_recall.recall(question, project=str(project_root()),
-                                    budget_calls=budget_calls, budget_usd=budget_usd)
+                                    budget_calls=budget_calls, budget_usd=budget_usd,
+                                    max_sessions=max_sessions, since=since)
     except Exception as exc:
         raise RuntimeError(f'deep recall failed: {exc}') from exc
     return json.dumps(result, ensure_ascii=False, indent=2, default=str), False

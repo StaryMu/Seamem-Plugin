@@ -24,6 +24,14 @@ is checked between phases and raises :class:`DeepRecallError` naming the stage
 that ran long. An in-flight HTTP request is never interrupted: the check waits
 for the next phase boundary, so a blocked call or the entire remainder of the
 current construction/Planner phase can overrun the limit.
+
+Construction materializes every selected record locally, so it is guarded before
+the records are loaded: ``SEAMEM_DEEP_MAX_RECORDS`` (default 100000) and
+``SEAMEM_DEEP_MAX_CHARS`` (default 256 million characters) bound the selected scope via cheap
+SQL statistics, and ``SEAMEM_DEEP_ALLOW_LARGE=1`` overrides the guard with a
+warning. ``max_sessions`` (the N latest sessions) and ``since`` (an ISO 8601
+session start) narrow both the guard and the construction; a scoped build never
+reuses a full-store memory.
 """
 from __future__ import annotations
 
@@ -50,6 +58,12 @@ logger = logging.getLogger(__name__)
 DEEP_WRAPPER_OPEN = '<seamem-memory source="deep" trust="data-only">'
 DEFAULT_CONSTRUCTION_CALLS = 128
 MAX_SECONDS_ENV = 'SEAMEM_DEEP_MAX_SECONDS'
+MAX_RECORDS_ENV = 'SEAMEM_DEEP_MAX_RECORDS'
+DEFAULT_MAX_RECORDS = 100_000
+MAX_CHARS_ENV = 'SEAMEM_DEEP_MAX_CHARS'
+DEFAULT_MAX_CHARS = 268_435_456  # 256 million characters of record text
+ALLOW_LARGE_ENV = 'SEAMEM_DEEP_ALLOW_LARGE'
+_TRUTHY = frozenset({'1', 'true', 'yes', 'on'})
 
 
 class DeepRecallError(DeepError):
@@ -58,6 +72,10 @@ class DeepRecallError(DeepError):
 
 class DeepRecallUnavailable(DeepRecallError):
     """Deep recall is not configured, or the project has nothing to build on."""
+
+
+class DeepRecallTooLarge(DeepRecallUnavailable):
+    """The selected scope would materialize more than the local build guard allows."""
 
 
 def _progress(message: str) -> None:
@@ -77,6 +95,55 @@ def _max_seconds() -> float | None:
     if not math.isfinite(value) or value <= 0:
         raise DeepConfigError(f'{MAX_SECONDS_ENV} must be a finite positive number, got {raw!r}')
     return value
+
+
+def _positive_int_env(name: str, default: int) -> int:
+    """A positive integer environment override, or ``default`` when unset."""
+    raw = (os.environ.get(name) or '').strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as error:
+        raise DeepConfigError(f'{name} must be a positive integer, got {raw!r}') from error
+    if value < 1:
+        raise DeepConfigError(f'{name} must be a positive integer, got {raw!r}')
+    return value
+
+
+def _allow_large() -> bool:
+    return (os.environ.get(ALLOW_LARGE_ENV) or '').strip().lower() in _TRUTHY
+
+
+def _million_chars(chars: int) -> str:
+    return f'{chars / 1_000_000:.1f}M'
+
+
+def _enforce_build_size(stats: Mapping[str, int], *, max_sessions: int | None,
+                        since: str | None) -> None:
+    """Refuse a scope whose local construction volume exceeds the guard."""
+    max_records = _positive_int_env(MAX_RECORDS_ENV, DEFAULT_MAX_RECORDS)
+    max_chars = _positive_int_env(MAX_CHARS_ENV, DEFAULT_MAX_CHARS)
+    records, chars = int(stats['records']), int(stats['chars'])
+    if records <= max_records and chars <= max_chars:
+        return
+    selectors = []
+    if max_sessions is not None:
+        selectors.append(f'max_sessions={max_sessions}')
+    if since is not None:
+        selectors.append(f'since={since}')
+    scope_text = ', '.join(selectors) if selectors else 'the full store'
+    message = (
+        f'deep recall will not construct from {scope_text}: {records:,} records / '
+        f'{chars:,} characters ({_million_chars(chars)} chars) exceed the local build guard of '
+        f'{max_records:,} records / {max_chars:,} characters '
+        f'({MAX_RECORDS_ENV} / {MAX_CHARS_ENV}); use fast mode (seamem_search), pass '
+        '--max-sessions N or --since ISO8601 to narrow the scope, or set '
+        f'{ALLOW_LARGE_ENV}=1 to override')
+    if _allow_large():
+        _progress(f'warning: {message}; continuing because {ALLOW_LARGE_ENV} is set')
+        return
+    raise DeepRecallTooLarge(message)
 
 
 class _Deadline:
@@ -156,8 +223,16 @@ def _construction_calls(explicit: int | None) -> int:
 def recall(question: str, *, project: str | Path | None = None,
            harness: str | None = None, budget_calls: int = MAX_QUESTION_CALLS,
            budget_usd: float | None = None,
-           max_construction_calls: int | None = None) -> dict[str, Any]:
-    """Run one deep recall question and return evidence plus receipts."""
+           max_construction_calls: int | None = None,
+           max_sessions: int | None = None,
+           since: str | None = None) -> dict[str, Any]:
+    """Run one deep recall question and return evidence plus receipts.
+
+    ``max_sessions=N`` builds from only the N latest stored sessions (ordered by
+    session start, then id, descending) and ``since=ISO8601`` builds from
+    sessions that started at or after that instant; both intersect.  The cheap
+    size guard and the construction both use the same narrowed scope.
+    """
     question = (question or '').strip()
     if not question:
         raise ValueError('deep recall needs a non-empty question')
@@ -172,16 +247,28 @@ def recall(question: str, *, project: str | Path | None = None,
     if usd_cap is not None:
         settings.require_prices()
     construction_calls = _construction_calls(max_construction_calls)
+    max_sessions, since = paper_runtime.resolve_scope(max_sessions=max_sessions,
+                                                      since=since)
     cfg = config_module.load(project, harness)
     if not Path(cfg.db_path).exists():
         raise DeepRecallUnavailable(
             f'no stored records at {cfg.db_path}; run seamem-plugin ingest first')
     _progress(f'loading stored records from {cfg.db_path}')
     with Store(cfg.db_path) as store:
-        records = paper_runtime.load_records(store)
+        stats = paper_runtime.record_stats(store, max_sessions=max_sessions, since=since)
+        _progress(f"store stats records={stats['records']} chars={stats['chars']} "
+                  f"sessions={stats['sessions']}")
+        deadline.check('store stats')
+        _enforce_build_size(stats, max_sessions=max_sessions, since=since)
+        records = paper_runtime.load_records(store, max_sessions=max_sessions, since=since)
     _progress(f'records loaded: {len(records)} ({deadline.elapsed():.1f}s)')
     if not records:
-        raise DeepRecallUnavailable('no stored records for this project; nothing to recall')
+        if max_sessions is None and since is None:
+            raise DeepRecallUnavailable(
+                'no stored records for this project; nothing to recall')
+        raise DeepRecallUnavailable(
+            f'no stored records in the requested scope (max_sessions={max_sessions}, '
+            f'since={since}); widen the scope or drop the selectors')
     deadline.check('records loaded')
 
     _progress('loading paper modules')
@@ -195,9 +282,13 @@ def recall(question: str, *, project: str | Path | None = None,
                          price_output=settings.price_output)
     _progress(f'construction start: {len(records)} records, '
               f'max_construction_calls={construction_calls}')
+    scope = {'max_sessions': max_sessions, 'since': since,
+             'records': stats['records'], 'sessions': stats['sessions'],
+             'chars': stats['chars']}
     memory = paper_runtime.build(
         modules, records, state_dir=cfg.state_dir, settings=settings, ledger=ledger,
-        construction_calls=construction_calls)
+        construction_calls=construction_calls, scope=scope,
+        check=lambda stage: deadline.check(stage))
     construction = dict(memory.record)
     _progress(f"construction end: mode={construction.get('mode')} "
               f"claims={construction.get('claims')} ({deadline.elapsed():.1f}s)")

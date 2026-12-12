@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.2.3 — 2026-12-12
+
+- Guard paper construction before records are materialized:
+  `SEAMEM_DEEP_MAX_RECORDS` (default 100000) and `SEAMEM_DEEP_MAX_CHARS`
+  (default 268435456, 256 MiB) raise `DeepRecallTooLarge` with the observed
+  count or size, the limit and remedies; `SEAMEM_DEEP_ALLOW_LARGE=1` overrides
+  the guard and warns.
+- Add scoped construction: `seamem-plugin deep --max-sessions N` and
+  `--since ISO8601`, also exposed by the `seamem_recall_deep` MCP tool. The
+  scope is recorded in the construction receipt; different scopes produce
+  different memory keys. This is bounded-subset construction, not full-history
+  paper construction.
+- Make construction interruptible at phase boundaries (sources / ingest /
+  structure / descriptions) through `SEAMEM_DEEP_MAX_SECONDS`, and publish
+  construction artifacts atomically so an interrupted build is never restored
+  as complete.
+- Document the size guard, scoped construction and interruption behavior in
+  `docs/DEEP-ROBUSTNESS.md` and the four READMEs.
+
 ## 2.2.2 — 2026-12-12
 
 - Docs-only: move the paper cost-vs-quality figure section to the top of both
