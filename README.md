@@ -16,13 +16,15 @@ original text with provenance; nothing is summarized into a lossy memory.
 
 *Original Figure 3 from the [SeaMem paper](https://arxiv.org/html/2612.13756v1)
 (arXiv:2612.13756): construction on the left, one tool-calling loop in the
-middle, and the Reader's answer from original records on the right.*
+middle, and the Reader's answer from original records on the right. This is the
+paper method, not the fast BM25 path.*
 
 ### Redrawn principle
 
 [![How SeaMem works](docs/assets/principle.en.svg)](https://arxiv.org/html/2612.13756v1)
 
-*Adapted from Figure 3 of the [SeaMem paper](https://arxiv.org/html/2612.13756v1).*
+*Adapted from Figure 3 of the [SeaMem paper](https://arxiv.org/html/2612.13756v1);
+it illustrates the paper Planner/Reader path, not the fast `seamem_search` BM25 mode.*
 
 **How to read it.**
 - **Construction (left).** Fixed rules draw Owner boundaries before any question

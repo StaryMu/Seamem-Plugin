@@ -11,7 +11,8 @@ original text with provenance; nothing is summarized into a lossy memory.
 [![How SeaMem works](../docs/assets/principle.en.svg)](https://arxiv.org/html/2612.13756v1)
 
 Adapted from Figure 3 of the [SeaMem paper](https://arxiv.org/html/2612.13756v1)
-(arXiv:2612.13756). The repository README has a concrete recall and the
+(arXiv:2612.13756); this is the paper Planner/Reader path, not the fast BM25
+mode. The repository README has a concrete recall and the
 [native-vs-plugin measurement](../README.md#measured-effect).
 
 **v2.1 surface.** MCP tools are the default integration. One install command per

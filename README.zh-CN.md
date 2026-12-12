@@ -12,13 +12,13 @@
 
 [![中文智能体记忆工作流图](docs/assets/paper-principle.zh.png)](https://arxiv.org/html/2612.13756v1)
 
-*中文智能体记忆工作流图（据 [SeaMem 论文](https://arxiv.org/html/2612.13756v1) Figure 3）：左为历史与记忆构建，中为记忆访问，右为基于原始记录的回答。*
+*中文智能体记忆工作流图（据 [SeaMem 论文](https://arxiv.org/html/2612.13756v1) Figure 3）：左为历史与记忆构建，中为记忆访问，右为基于原始记录的回答。这是论文方法，不是 fast BM25 路径。*
 
 ### 重绘框图
 
 [![SeaMem 原理](docs/assets/principle.zh.svg)](https://arxiv.org/html/2612.13756v1)
 
-*据 [SeaMem 论文](https://arxiv.org/html/2612.13756v1) Figure 3 重绘。*
+*据 [SeaMem 论文](https://arxiv.org/html/2612.13756v1) Figure 3 重绘；它画的是论文的 Planner/Reader 路径，不是 fast `seamem_search` 的 BM25 模式。*
 
 **怎么看这张图。**
 - **构建（左）**：在任何问题出现前，固定规则划 Owner 边界；模型只为每个 Owner 写不超过 200 词的描述；原文保留在子节点，描述不替代原文。

@@ -8,7 +8,7 @@
 
 [![中文智能体记忆工作流图](../docs/assets/principle.zh.svg)](https://arxiv.org/html/2612.13756v1)
 
-据 [SeaMem 论文](https://arxiv.org/html/2612.13756v1) Figure 3 重绘；仓库首页有论文原图、完整解释、具体召回案例和[原生 vs 插件实测](../README.zh-CN.md#实测效果)。
+据 [SeaMem 论文](https://arxiv.org/html/2612.13756v1) Figure 3 重绘；它画的是论文 Planner/Reader 路径，不是 fast BM25 模式。仓库首页有论文原图、完整解释、具体召回案例和[原生 vs 插件实测](../README.zh-CN.md#实测效果)。
 
 **v2.1 对外接口。** MCP 工具是默认集成方式。每个 harness 一条安装命令，为当前项目启用 SeaMem。快速召回不调用任何模型，完全在本地完成，是对存储证据的结构化 BM25，不是论文执行路径。可选的深度召回走论文入口（`seamem.py` / `runner.py`）：64k 构建、baseline restore、`attach`、Planner 和 Reader；返回 Reader 答案加原始证据与 refs。它需要 OpenAI 兼容 endpoint；目前只用模拟 Chat Completions 后端验证过，没有真实 endpoint，也没有跑完整 MemoryAgentBench（benchmark parquet 不在仓库里）。
 
