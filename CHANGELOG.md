@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.2 — 2026-12-12
+
+- Docs-only: move the paper cost-vs-quality figure section to the top of both
+  READMEs so it is the first thing after the one-line intro.
+
 ## 2.2.1 — 2026-12-12
 
 - Docs-only: add the paper's MemoryAgentBench cost-vs-quality figure
