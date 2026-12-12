@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "budget_group": "deepseek-flash",
+  "budget_usd": 1000,
+  "accounting_db": "work/accounting/deepseek-flash.sqlite",
+  "max_physical_calls": 200000,
+  "build_workers": 1,
+  "query_workers": 4,
+  "retry": {
+    "retry_seconds": 60,
+    "probe_seconds": 300,
+    "outage_stop_seconds": 7200
+  },
+  "internal": {
+    "model": "deepseek-flash",
+    "model_env": "SEAMEM_MODEL",
+    "base_url_env": "SEAMEM_BASE_URL",
+    "api_key_env": "SEAMEM_API_KEY",
+    "pool": "seamem-internal",
+    "parameters": {
+      "thinking": {
+        "type": "disabled"
+      }
+    },
+    "omit": [
+      "reasoning_effort"
+    ],
+    "rename": {
+      "max_completion_tokens": "max_tokens"
+    },
+    "input_limit": 272000,
+    "context_limit": 1000000,
+    "timeout_seconds": 600,
+    "limits": {
+      "rpm": 60,
+      "tpm": 1000000,
+      "inflight": 4
+    },
+    "prices_per_million": {
+      "input": null,
+      "output": null
+    },
+    "price_source": "Set the prices of your deployment; paid execution refuses to start without them."
+  },
+  "judge": {
+    "model": "gpt-5.4",
+    "model_env": "SEAMEM_JUDGE_MODEL",
+    "base_url_env": "SEAMEM_JUDGE_BASE_URL",
+    "api_key_env": "SEAMEM_JUDGE_API_KEY",
+    "pool": "seamem-judge",
+    "parameters": {
+      "reasoning_effort": "medium"
+    },
+    "input_limit": 272000,
+    "context_limit": 400000,
+    "timeout_seconds": 600,
+    "limits": {
+      "rpm": 60,
+      "tpm": 1000000,
+      "inflight": 4
+    },
+    "prices_per_million": {
+      "input": null,
+      "output": null
+    },
+    "price_source": "Set the prices of your deployment; paid execution refuses to start without them."
+  }
+}

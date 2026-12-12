@@ -123,10 +123,11 @@ _TOOLS: tuple[dict[str, Any], ...] = (
     {
         'name': 'seamem_recall_deep',
         'description': (
-            'SeaMem structured evidence, planner-driven deep recall. Needs an '
-            'OpenAI-compatible endpoint in SEAMEM_DEEP_BASE_URL/API_KEY/MODEL; '
+            'SeaMem structured evidence, paper deep recall: paper construction, '
+            'frozen baseline Planner and Reader over this project\'s stored sessions. '
+            'Needs an OpenAI-compatible endpoint in SEAMEM_DEEP_BASE_URL/API_KEY/MODEL; '
             'without it the tool returns deep_recall_unavailable. Returns original '
-            'evidence with refs, never a generated answer. Use seamem_search for '
+            'evidence with refs plus the paper Reader answer. Use seamem_search for '
             '0-call fast recall.'
         ),
         'inputSchema': {
