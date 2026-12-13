@@ -299,6 +299,11 @@ tasks get nothing. Retrieval is pull-based through the `seamem_*` MCP tools;
 raise the profile to `standard` (SessionStart card + PreCompact anchor) or
 `full` (per-prompt evidence recall) only if you want automatic injection.
 
+On a large store the pointer skips the Owner lexical scan when there are more
+than `SEAMEM_HOOK_POINTER_MAX_SHARDS` shards (default 200); it then uses intent
+words only, so a 1,000+ shard tree cannot blow the 10s `UserPromptSubmit`
+timeout. Set the variable to `0` to disable the lexical scan entirely.
+
 `SEAMEM_DISABLED_HOOKS=session-start,stop` subtracts individual events. Mode is
 separate from profile: `fast` mode keeps the profile's BM25 injection; in
 `paper` mode `UserPromptSubmit` injects the pointer only and never fast BM25

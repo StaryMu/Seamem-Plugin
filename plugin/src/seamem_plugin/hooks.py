@@ -123,13 +123,39 @@ def _pointer_context() -> dict[str, Any]:
     return _context('UserPromptSubmit', POINTER)
 
 
+POINTER_LEXICAL_MAX_SHARDS = 200
+
+
+def _pointer_lexical_limit() -> int:
+    """Shard count above which the hook skips the Owner lexical scan.
+
+    The pointer is best effort. Loading a large shard tree for a prompt with no
+    memory-intent word used to exceed the 10s hook timeout; counting manifests
+    is cheap, loading their structures is not.
+    """
+    raw = (os.environ.get('SEAMEM_HOOK_POINTER_MAX_SHARDS') or '').strip()
+    if not raw:
+        return POINTER_LEXICAL_MAX_SHARDS
+    try:
+        value = int(raw)
+    except ValueError:
+        return POINTER_LEXICAL_MAX_SHARDS
+    return max(0, value)
+
+
 def _pointer_needed(cfg: config.Config, prompt: str) -> bool:
-    """Intent words, or a lexical cue against the stored Owners."""
+    """Intent words, or a lexical cue against the stored Owners.
+
+    A lexical cue is only attempted for a small store: on a large store the
+    shard scan is skipped so UserPromptSubmit stays under its hook timeout.
+    """
     if _memory_intent(prompt):
         return True
     try:
         from . import recall, shards
-        loaded = shards.load_shards(cfg.state_dir)
+        if shards.count_shards(cfg.state_dir) > _pointer_lexical_limit():
+            return False
+        loaded = shards.load_shards(cfg.state_dir, limit=8)
         if not loaded:
             return False
         return bool(recall.rank_owners(loaded, prompt)[2])

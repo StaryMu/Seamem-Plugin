@@ -187,6 +187,29 @@ class MinimalPointerTests(InertTestCase):
             'cwd': str(self.project), 'prompt': 'Generate an SVG of a pelican riding a bicycle.'})
         self.assertEqual(result, {})
 
+    def test_large_store_skips_the_owner_lexical_scan(self) -> None:
+        self.enable('minimal')
+        from seamem_plugin import shards
+        with mock.patch.object(shards, 'count_shards', return_value=201), \
+                mock.patch.object(shards, 'load_shards') as load:
+            result = hooks.handle('user-prompt-submit', {
+                'cwd': str(self.project), 'prompt': 'Generate an SVG of a pelican riding a bicycle.'})
+        self.assertEqual(result, {})
+        load.assert_not_called()
+
+    def test_pointer_threshold_can_be_raised(self) -> None:
+        self.enable('minimal')
+        from seamem_plugin import recall, shards
+        os.environ['SEAMEM_HOOK_POINTER_MAX_SHARDS'] = '500'
+        self.addCleanup(os.environ.pop, 'SEAMEM_HOOK_POINTER_MAX_SHARDS', None)
+        with mock.patch.object(shards, 'count_shards', return_value=201), \
+                mock.patch.object(shards, 'load_shards', return_value=[object()]), \
+                mock.patch.object(recall, 'rank_owners', return_value=([], [], True)):
+            result = hooks.handle('user-prompt-submit', {
+                'cwd': str(self.project), 'prompt': '导出任务的 max_workers 是多少'})
+        self.assertIn('seamem_search',
+                      result['hookSpecificOutput']['additionalContext'])
+
 
 class ProfileTests(InertTestCase):
     def test_minimal_profile_only_stop_ingests(self) -> None:

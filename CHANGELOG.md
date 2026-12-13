@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.4 — 2026-12-13
+
+- Fix `UserPromptSubmit` timeouts on very large shard trees: the pointer now
+  counts manifests cheaply and skips the Owner lexical scan above
+  `SEAMEM_HOOK_POINTER_MAX_SHARDS` (default 200), using memory-intent words only.
+
 ## 2.2.3 — 2026-12-12
 
 - Guard paper construction before records are materialized:

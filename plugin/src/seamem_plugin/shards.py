@@ -71,6 +71,14 @@ def load_shards(state_dir: str | Path, limit: int = 64) -> list[Shard]:
     return shards
 
 
+def count_shards(state_dir: str | Path) -> int:
+    """Count shard manifests without reading them (a cheap hook guard)."""
+    base = Path(state_dir).expanduser() / 'shards'
+    if not base.is_dir():
+        return 0
+    return sum(1 for _ in base.glob('*/*/*/manifest.json'))
+
+
 def latest_shard(state_dir: str | Path, session_id: str) -> Shard | None:
     """Return the newest shard for ``session_id``, or ``None`` when absent."""
     base = Path(state_dir).expanduser() / 'shards'

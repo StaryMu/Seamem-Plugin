@@ -253,7 +253,10 @@ Profile（`SEAMEM_HOOK_PROFILE` 覆盖已存储的 `hook_profile`）：
 | `standard` | 是 | - | 是 | 是 |
 | `full` | 是 | 是 | 是 | 是 |
 
-安装以 `minimal` 启用项目：Stop 摄入，加一个短指针（约 58 token；298 个字符），仅在 prompt 看起来像在问过去的工作、或带有进入已存 Owner 的词法线索时出现。指针不包含任何会话文本，也不是证据注入；无关任务什么也得不到。检索是通过 `seamem_*` MCP 工具的 pull 模式；只有想要自动注入时，才把 profile 提到 `standard`（SessionStart 卡片 + PreCompact 锚点）或 `full`（逐 prompt 证据召回）。
+安装以 `minimal` 启用项目：Stop 摄入，加一个短指针（约 58 token；298 个字符），仅在 prompt 看起来像在问过去的工作、或带有进入已存 Owner 的词法线索时出现。指针不包含任何会话文本，也不是证据注入；无关任务什么也得不到。检索是通过 `seamem_*` MCP 工具的 pull 模式；只有想要自动注入时，才把 profile 提到 `standard`（SessionStart 卡片 + PreCompact 锚点）或 `full`（逐 prompt 证据召回）。大库上，如果 shard 数超过
+`SEAMEM_HOOK_POINTER_MAX_SHARDS`（默认 200），指针会跳过 Owner 词法扫描，只用
+意图词判断，避免 1,000+ shard 撑爆 `UserPromptSubmit` 的 10 秒超时；设为 `0`
+可完全关闭词法线索。
 
 `SEAMEM_DISABLED_HOOKS=session-start,stop` 可以按事件做减法。模式与 profile 相互独立：`fast` 模式保留 profile 的 BM25 注入；`paper` 模式下 `UserPromptSubmit` 只注入指针，绝不注入 fast BM25 证据；`off` 模式下所有 hook 都是 no-op。
 
