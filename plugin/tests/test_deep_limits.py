@@ -290,6 +290,18 @@ class SizeGuardTest(unittest.TestCase):
                                                    allow_large=False)
         load_mock.assert_not_called()
 
+    def test_automatic_search_error_does_not_suggest_its_disabled_override(self) -> None:
+        stats = {'records': 100_001, 'sessions': 10, 'chars': 1000}
+        with contextlib.ExitStack() as stack:
+            self._enter(stack, stats, ['record'])
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(deep_recall.DeepRecallTooLarge) as caught:
+                    deep_recall._enforce_build_size(stats, max_sessions=None, since=None,
+                                                   allow_large=False)
+        message = str(caught.exception)
+        self.assertIn('automatic paper-mode seamem_search', message)
+        self.assertNotIn(f'set {deep_recall.ALLOW_LARGE_ENV}=1 to override', message)
+
     def test_allow_large_true_overrides_the_environment(self) -> None:
         stats = {'records': 100_001, 'sessions': 10, 'chars': 1000}
         with mock.patch.dict(os.environ, {'SEAMEM_DEEP_ALLOW_LARGE': '0'}, clear=False), \

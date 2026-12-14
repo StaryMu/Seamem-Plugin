@@ -134,13 +134,19 @@ def _enforce_build_size(stats: Mapping[str, int], *, max_sessions: int | None,
     if since is not None:
         selectors.append(f'since={since}')
     scope_text = ', '.join(selectors) if selectors else 'the full store'
+    remedies = ('use fast mode (seamem_search), pass --max-sessions N or '
+                '--since ISO8601 to narrow the scope')
+    if allow_large is False:
+        remedies += ('; automatic paper-mode seamem_search cannot use the large-build '
+                     'override, so call seamem_recall_deep or seamem-plugin deep '
+                     'explicitly with the override if you really need a full build')
+    else:
+        remedies += f', or set {ALLOW_LARGE_ENV}=1 to override'
     message = (
         f'deep recall will not construct from {scope_text}: {records:,} records / '
         f'{chars:,} characters ({_million_chars(chars)} chars) exceed the local build guard of '
         f'{max_records:,} records / {max_chars:,} characters '
-        f'({MAX_RECORDS_ENV} / {MAX_CHARS_ENV}); use fast mode (seamem_search), pass '
-        '--max-sessions N or --since ISO8601 to narrow the scope, or set '
-        f'{ALLOW_LARGE_ENV}=1 to override')
+        f'({MAX_RECORDS_ENV} / {MAX_CHARS_ENV}); {remedies}')
     override = _allow_large() if allow_large is None else bool(allow_large)
     if override:
         _progress(f'warning: {message}; continuing because the large-build override is set')

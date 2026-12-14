@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.6 — 2026-12-14
+
+- Clarify the automatic paper-mode search guard message: it no longer suggests
+  `SEAMEM_DEEP_ALLOW_LARGE=1`, which that path deliberately ignores. The
+  override is only for an explicit `seamem-plugin deep` / `seamem_recall_deep`.
+
 ## 2.2.5 — 2026-12-14
 
 - Automatic paper-mode `seamem_search` no longer honors
