@@ -372,8 +372,12 @@ def _seamem_recall_deep(arguments: Mapping[str, Any]) -> tuple[str, bool]:
         if not isinstance(since, str) or not since.strip():
             raise ValueError('since must be an ISO 8601 timestamp string')
         since = since.strip()
-    allow_large = arguments.get('allow_large')
-    if allow_large is not None and not isinstance(allow_large, bool):
+    # MCP calls must opt in per call; a process-wide SEAMEM_DEEP_ALLOW_LARGE
+    # inherited from a shell must not start a full-store build.
+    allow_large = arguments.get('allow_large', False)
+    if allow_large is None:
+        allow_large = False
+    if not isinstance(allow_large, bool):
         raise ValueError('allow_large must be a boolean')
     raw_usd = arguments.get('budget_usd')
     budget_usd = None

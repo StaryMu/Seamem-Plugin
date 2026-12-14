@@ -265,9 +265,10 @@ local build volume grows with the store. `SEAMEM_DEEP_MAX_RECORDS` (default
 `100000`) and `SEAMEM_DEEP_MAX_CHARS` (default `268435456`, 256 million characters) are checked
 before records are materialized; exceeding either raises `DeepRecallTooLarge`
 with the observed value, the limit and remedies. `SEAMEM_DEEP_ALLOW_LARGE=1`
-overrides the guard with a warning, but only for an explicit
-`seamem-plugin deep` or `seamem_recall_deep` call; automatic paper-mode
-`seamem_search` hard-disables that override and returns the guard error.
+overrides the guard for an explicit `seamem-plugin deep` CLI call.
+MCP calls ignore that environment variable: pass `allow_large: true` on a
+specific `seamem_recall_deep` call to override; automatic paper-mode
+`seamem_search` always refuses.
 
 Build over a bounded subset with `seamem-plugin deep --max-sessions N` and/or
 `--since ISO8601` (also on the `seamem_recall_deep` MCP tool). The scope is

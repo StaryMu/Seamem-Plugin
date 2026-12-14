@@ -157,9 +157,9 @@ Paper 模式的成本直说：论文 Table 2 报告，2,071 道题共使用 230.
 `SEAMEM_DEEP_MAX_RECORDS`（默认 `100000`）和 `SEAMEM_DEEP_MAX_CHARS`（默认
 `268435456`，即 2.56 亿字符）在记录被物化之前检查；任一超限都会抛出
 `DeepRecallTooLarge`，带上观测值、限制和补救办法。`SEAMEM_DEEP_ALLOW_LARGE=1`
-可显式跳过该保护并给出警告，但只对显式的 `seamem-plugin deep` 或
-`seamem_recall_deep` 调用生效；paper 模式下自动触发的 `seamem_search`
-会强制忽略该覆盖并返回护栏错误。
+可为显式的 `seamem-plugin deep` CLI 调用跳过该保护。MCP 调用忽略这个环境变量：
+只有在该次 `seamem_recall_deep` 参数里传 `allow_large: true` 才会覆盖；paper 模式下
+自动触发的 `seamem_search` 永远拒绝全量构建。
 
 用 `seamem-plugin deep --max-sessions N` 和/或 `--since ISO8601` 在限定子集上构建
 （`seamem_recall_deep` MCP 工具同样支持）。范围会记入构建回执，不同范围产生不同

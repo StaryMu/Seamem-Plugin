@@ -366,6 +366,26 @@ class McpModeTests(ModeCase):
         self.assertIn('SEAMEM_DEEP_BASE_URL', payload['detail'])
         self.assertIn('enable --mode fast', payload['detail'])
 
+    def test_mcp_deep_ignores_the_process_wide_large_override(self) -> None:
+        self.configured(mode='fast')
+        import types
+        fake = types.SimpleNamespace(is_configured=lambda: True,
+                                     recall=mock.Mock(return_value={'mode': 'deep'}))
+        with mock.patch.object(mcp, '_sibling', return_value=fake), \
+                mock.patch.dict(os.environ, {'SEAMEM_DEEP_ALLOW_LARGE': '1'}, clear=False):
+            mcp._seamem_recall_deep({'question': 'why sqlite?'})
+        self.assertIs(fake.recall.call_args.kwargs['allow_large'], False)
+
+    def test_mcp_deep_can_opt_in_per_call(self) -> None:
+        self.configured(mode='fast')
+        import types
+        fake = types.SimpleNamespace(is_configured=lambda: True,
+                                     recall=mock.Mock(return_value={'mode': 'deep'}))
+        with mock.patch.object(mcp, '_sibling', return_value=fake), \
+                mock.patch.dict(os.environ, {'SEAMEM_DEEP_ALLOW_LARGE': '0'}, clear=False):
+            mcp._seamem_recall_deep({'question': 'why sqlite?', 'allow_large': True})
+        self.assertIs(fake.recall.call_args.kwargs['allow_large'], True)
+
     def test_stats_reports_mode(self) -> None:
         self.configured(mode='paper')
         text, is_error = mcp._seamem_stats({})

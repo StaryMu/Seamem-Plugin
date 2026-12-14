@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.7 — 2026-12-14
+
+- Make MCP deep recall ignore a process-wide `SEAMEM_DEEP_ALLOW_LARGE`.
+  `seamem_recall_deep` now requires an explicit per-call `allow_large: true`
+  to bypass the build guard; the CLI keeps the environment override.
+
 ## 2.2.6 — 2026-12-14
 
 - Clarify the automatic paper-mode search guard message: it no longer suggests
