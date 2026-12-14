@@ -194,7 +194,9 @@ Paper 模式的成本直说：论文 Table 2 报告，2,071 道题共使用 230.
 自动触发的 `seamem_search` 永远拒绝全量构建。
 
 用 `seamem-plugin deep --max-sessions N` 和/或 `--since ISO8601` 在限定子集上构建
-（`seamem_recall_deep` MCP 工具同样支持）。范围会记入构建回执，不同范围产生不同
+（`seamem_recall_deep` MCP 工具同样支持）。`--since` 按 `records.ts`（真实对话时间）
+过滤；`--max-sessions` 按每个会话最新的一条记录排序。批量导入的
+`sessions.started_at` 是导入时间，故意不参与 scope。范围会记入构建回执，不同范围产生不同
 memory key；这**不是**全量历史论文构建。构建也可通过 `SEAMEM_DEEP_MAX_SECONDS`
 在阶段边界（sources、ingest、structure、descriptions）中断，但正在进行的模型
 调用无法中断。

@@ -230,7 +230,11 @@ specific `seamem_recall_deep` call to override; automatic paper-mode
 `seamem_search` always refuses.
 
 Build over a bounded subset with `seamem-plugin deep --max-sessions N` and/or
-`--since ISO8601` (also on the `seamem_recall_deep` MCP tool). The scope is
+`--since ISO8601` (also on the `seamem_recall_deep` MCP tool). `--since` filters
+`records.ts`, the real transcript timestamp; `--max-sessions` orders sessions by
+their newest recorded turn. Import-time `sessions.started_at` is deliberately
+not used, because a bulk-imported store stamps every session at import time.
+The scope is
 recorded in the construction receipt, and different scopes produce different
 memory keys; this is not full-history paper construction. Construction is also
 interruptible at its phase boundaries (sources, ingest, structure, descriptions)

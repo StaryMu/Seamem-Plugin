@@ -327,8 +327,7 @@ def resolve_scope(*, max_sessions: int | None = None,
     ``max_sessions`` must be a positive integer.  ``since`` must be an ISO 8601
     timestamp (date-only values and a trailing ``Z`` are accepted); it is
     normalized to UTC ``YYYY-MM-DDTHH:MM:SSZ``, the exact form the store writes
-    into ``sessions.started_at``, so SQLite's text comparison stays
-    chronological.
+    into ``records.ts``, so SQLite's text comparison stays chronological.
     """
     if max_sessions is not None:
         if isinstance(max_sessions, bool):
@@ -364,13 +363,16 @@ def _scope_clause(max_sessions: int | None, since: str | None) -> tuple[str, tup
     clauses: list[str] = []
     params: list[Any] = []
     if max_sessions is not None:
-        # "Latest" is sessions.started_at (UTC ISO-8601, written when the
-        # session row is first seen), then sessions.id for equal timestamps.
+        # "Latest" is the session's newest recorded turn, not the import-time
+        # sessions.started_at (which is identical for a bulk-imported store).
         clauses.append(
-            's.id IN (SELECT id FROM sessions ORDER BY started_at DESC, id DESC LIMIT ?)')
+            's.id IN (SELECT session_key FROM records GROUP BY session_key '
+            'ORDER BY MAX(ts) DESC, session_key DESC LIMIT ?)')
         params.append(max_sessions)
     if since is not None:
-        clauses.append('s.started_at >= ?')
+        # Filter by the real transcript timestamp; sessions.started_at is the
+        # ingest time for imported history and would select the whole store.
+        clauses.append('r.ts >= ?')
         params.append(since)
     if not clauses:
         return '', ()
@@ -400,13 +402,12 @@ def load_records(store: Any, *, max_sessions: int | None = None,
     """Stored records for the project, grouped in transcript order.
 
     With neither selector this returns the whole store, exactly as before.
-    ``max_sessions=N`` keeps only the N latest sessions: "latest" is ordered by
-    ``sessions.started_at`` descending (the UTC ISO-8601 timestamp the store
-    writes when the session row is first seen; an empty value sorts last), then
-    by ``sessions.id`` descending for equal timestamps.  ``since=ISO8601`` keeps
-    sessions whose ``started_at`` is at or after that instant (normalized to
-    UTC; a session with an empty ``started_at`` never matches).  Both selectors
-    intersect.
+    ``max_sessions=N`` keeps only the N latest sessions, ordered by each
+    session's newest ``records.ts`` (the real transcript timestamp), not by the
+    import-time session start.  ``since=ISO8601`` keeps records whose ``ts`` is
+    at or after that instant (normalized to UTC); only the matching records are
+    loaded, so a week of activity in a large imported store is a small scope.
+    Both selectors intersect.
     """
     max_sessions, since = resolve_scope(max_sessions=max_sessions, since=since)
     where, params = _scope_clause(max_sessions, since)

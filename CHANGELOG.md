@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.9 — 2026-12-14
+
+- Scope deep construction by real transcript time: `--since` filters
+  `records.ts` and `--max-sessions` orders by each session's newest record.
+  Bulk-imported stores stamp every session with the import time, which made the
+  old `sessions.started_at` filter select the whole store.
+
 ## 2.2.8 — 2026-12-14
 
 - Make `seamem_stats` count shard manifests instead of loading every shard

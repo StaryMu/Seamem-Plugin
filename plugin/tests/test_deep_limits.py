@@ -40,9 +40,11 @@ SESSIONS = [
 ]
 
 
-def _transcript(harness: str, session_id: str, texts: list[str]) -> list[Record]:
+def _transcript(harness: str, session_id: str, texts: list[str],
+                started_at: str) -> list[Record]:
+    day = started_at[:10]
     return [Record(harness, session_id, f'{session_id}-e{seq}', seq, 'user', 'user',
-                   f'2026-01-01T00:00:0{seq}Z', '/repo', text)
+                   f'{day}T10:00:0{seq}Z', '/repo', text)
             for seq, text in enumerate(texts, start=1)]
 
 
@@ -50,7 +52,7 @@ def _seed(store: Store, sessions=SESSIONS, harness: str = 'claude-code') -> None
     for session_id, started_at, texts in sessions:
         # session_key records started_at only on insert; insert_records reuses it.
         store.session_key(harness, session_id, started_at=started_at)
-        store.insert_records(_transcript(harness, session_id, texts))
+        store.insert_records(_transcript(harness, session_id, texts, started_at))
 
 
 def _chars(texts: list[str]) -> int:
@@ -124,7 +126,7 @@ class RecordStatsTest(unittest.TestCase):
             records = paper_runtime.load_records(store, max_sessions=1)
         self.assertEqual([row.session_id for row in records], ['new'])
 
-    def test_since_filters_sessions_by_start(self) -> None:
+    def test_since_filters_records_by_real_timestamp(self) -> None:
         records = paper_runtime.load_records(self.store, since='2026-01-03T00:00:00Z')
         self.assertEqual({row.session_id for row in records}, {'s3', 's4'})
         date_only = paper_runtime.load_records(self.store, since='2026-01-03')

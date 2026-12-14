@@ -55,7 +55,10 @@ memory keys, so each scope stores its own paper artifacts under
 `$SEAMEM_HOME/projects/<project_id>/paper/<memory_key>/`.
 
 Scoping is the recommended remedy for a large main store: keep the main store
-on `fast` mode and run paper deep only on a smaller, scoped subset.
+on `fast` mode and run paper deep only on a smaller, scoped subset. `--since`
+filters `records.ts` (the real transcript timestamp); `--max-sessions` orders by
+each session's newest record. `sessions.started_at` is import time for a
+bulk-imported store and is deliberately not used.
 
 ## gzip provider responses
 
