@@ -357,7 +357,7 @@ Windows 上把这些命令里的 `seamem-plugin` 换成 `plugin\bin\seamem-run.c
 [保真度](#保真度快速路径-vs-深度路径) 一节的 Planner/Reader 路径；`off` 禁用搜索。
 
 1. 一次会话成为一个分片：`SourceEvidence` -> 0 次调用摄入 -> `Snapshot` -> `structure_owners.build()` -> `structure.json`。
-2. 查询对 Owner 节点排序（BM25 + 时效 + 类型）；没有可用线索时，预算在各 Owner 间分摊。
+2. 查询对 Owner 节点排序（BM25 + 时效 + 类型）；没有可用线索时，预算在各 Owner 间分摊。fast 检索通常最多读 4 个 shard；store 超过 200 个 shard 时只读 1 个，`SEAMEM_SEARCH_MAX_SHARDS` 可覆盖该窗口。
 3. 单元原样输出，带 `session=… ref=…`，包在 `<seamem-memory>` 中；证据内部的结构标签会被转义，因此召回文本始终是数据，而不是指令。
 
 ## 保真度：快速路径 vs 深度路径

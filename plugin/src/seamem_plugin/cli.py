@@ -120,7 +120,7 @@ def cmd_build(args: argparse.Namespace) -> int:
             built.append(engine_bridge.build_session(cfg, session_id, force=args.force)['epoch'])
         except Exception as error:  # keep going; report per-session failures
             built.append({'session': session_id, 'error': str(error)})
-    print(json.dumps({'built': built, 'shards': len(shards.load_shards(cfg.state_dir))},
+    print(json.dumps({'built': built, 'shards': shards.count_shards(cfg.state_dir)},
                      ensure_ascii=False))
     return 0
 
@@ -129,7 +129,7 @@ def cmd_recall(args: argparse.Namespace) -> int:
     from . import format as renderer, recall, shards
 
     cfg = _config(args.project, args.harness)
-    loaded = shards.load_shards(cfg.state_dir)
+    loaded = shards.load_shards(cfg.state_dir, limit=shards.search_limit(cfg.state_dir))
     packet = recall.recall(loaded, args.query, budget_chars=args.budget, max_items=args.items)
     if args.json:
         print(json.dumps({'query': packet.query, 'used_chars': packet.used_chars,
@@ -163,7 +163,7 @@ def cmd_stats(args: argparse.Namespace) -> int:
     cfg = _config(args.project, args.harness)
     with _store(cfg) as store:
         stats = store.stats()
-    stats['shards'] = len(shards.load_shards(cfg.state_dir))
+    stats['shards'] = shards.count_shards(cfg.state_dir)
     stats['state_dir'] = cfg.state_dir
     print(json.dumps(stats, indent=2, ensure_ascii=False) if args.json else
           '\n'.join(f'{key}: {value}' for key, value in stats.items()))

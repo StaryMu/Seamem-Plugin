@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SRC = Path(__file__).resolve().parents[1] / 'src'
 if str(SRC) not in sys.path:
@@ -298,6 +299,24 @@ def _child_main() -> int:
         return 0
     print(RESULT_PREFIX + json.dumps(result, ensure_ascii=False))
     return 0
+
+
+class SearchLimitTests(unittest.TestCase):
+    def test_small_store_uses_the_default_window(self) -> None:
+        from seamem_plugin import shards
+        with mock.patch.object(shards, 'count_shards', return_value=10):
+            self.assertEqual(shards.search_limit('/tmp/state'), shards.DEFAULT_SEARCH_LIMIT)
+
+    def test_large_store_uses_the_newest_shard_only(self) -> None:
+        from seamem_plugin import shards
+        with mock.patch.object(shards, 'count_shards', return_value=201):
+            self.assertEqual(shards.search_limit('/tmp/state'), 1)
+
+    def test_explicit_override_wins(self) -> None:
+        from seamem_plugin import shards
+        with mock.patch.dict(os.environ, {'SEAMEM_SEARCH_MAX_SHARDS': '9'}, clear=False), \
+                mock.patch.object(shards, 'count_shards', return_value=201):
+            self.assertEqual(shards.search_limit('/tmp/state'), 9)
 
 
 if __name__ == '__main__':

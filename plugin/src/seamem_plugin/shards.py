@@ -7,6 +7,8 @@ lists where the engine used tuples.
 """
 from __future__ import annotations
 
+import os
+
 from dataclasses import dataclass
 import json
 import logging
@@ -69,6 +71,33 @@ def load_shards(state_dir: str | Path, limit: int = 64) -> list[Shard]:
         if len(shards) >= limit:
             break
     return shards
+
+
+SEARCH_LIMIT_ENV = 'SEAMEM_SEARCH_MAX_SHARDS'
+DEFAULT_SEARCH_LIMIT = 4
+LARGE_STORE_SHARDS = 200
+LARGE_STORE_SEARCH_LIMIT = 1
+
+
+def search_limit(state_dir: str | Path | None = None) -> int:
+    """Shard window for a fast search/recall.
+
+    An explicit ``SEAMEM_SEARCH_MAX_SHARDS`` wins. Otherwise a store with more
+    than ``LARGE_STORE_SHARDS`` manifests uses the newest shard only: loading
+    dozens of multi-megabyte structures is worse than sparse recall, and the
+    fixed window kept large stores above the MCP timeout.
+    """
+    raw = (os.environ.get(SEARCH_LIMIT_ENV) or '').strip()
+    if raw:
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 0
+        if value > 0:
+            return value
+    if state_dir is not None and count_shards(state_dir) > LARGE_STORE_SHARDS:
+        return LARGE_STORE_SEARCH_LIMIT
+    return DEFAULT_SEARCH_LIMIT
 
 
 def count_shards(state_dir: str | Path) -> int:

@@ -334,7 +334,7 @@ def _card(cfg: config.Config) -> str:
     try:
         from . import format as renderer  # noqa: PLC0415 - optional sibling module
         from . import recall, shards
-        loaded = shards.load_shards(cfg.state_dir)
+        loaded = shards.load_shards(cfg.state_dir, limit=shards.search_limit(cfg.state_dir))
         if not loaded:
             return ''
         packet = recall.card(loaded, budget_chars=budget)
@@ -361,7 +361,7 @@ def _prompt_recall(cfg: config.Config, prompt: str) -> str:
     try:
         from . import format as renderer  # noqa: PLC0415 - optional sibling module
         from . import recall, shards
-        loaded = shards.load_shards(cfg.state_dir)
+        loaded = shards.load_shards(cfg.state_dir, limit=shards.search_limit(cfg.state_dir))
         if not loaded:
             return ''
         packet = recall.recall(loaded, prompt, budget_chars=cfg.budget_prompt,

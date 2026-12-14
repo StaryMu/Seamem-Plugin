@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.8 — 2026-12-14
+
+- Make `seamem_stats` count shard manifests instead of loading every shard
+  structure (1.0s on a 1,991-shard store).
+- Bound fast search/recall to a shard window: 4 on a normal store, 1 when the
+  store has more than 200 shards; `SEAMEM_SEARCH_MAX_SHARDS` overrides it.
+
 ## 2.2.7 — 2026-12-14
 
 - Make MCP deep recall ignore a process-wide `SEAMEM_DEEP_ALLOW_LARGE`.

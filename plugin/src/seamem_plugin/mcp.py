@@ -269,6 +269,20 @@ def _merge_evidence(primary: Sequence[Evidence], notes: Sequence[Evidence], *,
     return packed, used
 
 
+def _shard_limit(shards_module: Any, state_dir: str) -> int:
+    """Adaptive window when the sibling exposes it; old/fake modules use 64."""
+    fn = getattr(shards_module, 'search_limit', None)
+    return fn(state_dir) if callable(fn) else 64
+
+
+def _shard_count(shards_module: Any, state_dir: str) -> int:
+    """Cheap manifest count when available; old/fake modules count by loading."""
+    fn = getattr(shards_module, 'count_shards', None)
+    if callable(fn):
+        return fn(state_dir)
+    return len(shards_module.load_shards(state_dir, limit=100000))
+
+
 def _seamem_search(arguments: Mapping[str, Any]) -> tuple[str, bool]:
     """Run fast recall over shards plus manually remembered notes."""
     query = str(arguments.get('query', '')).strip()
@@ -290,7 +304,8 @@ def _seamem_search(arguments: Mapping[str, Any]) -> tuple[str, bool]:
     except (ImportError, AttributeError) as exc:
         raise RuntimeError(f'fast recall modules are not importable in this build: {exc}') from exc
     try:
-        found = shards_module.load_shards(cfg.state_dir, limit=64)
+        shard_limit = _shard_limit(shards_module, cfg.state_dir)
+        found = shards_module.load_shards(cfg.state_dir, limit=shard_limit)
     except Exception as exc:  # malformed shard tree, unreadable state dir
         raise RuntimeError(f'could not load shards from {cfg.state_dir}: {exc}') from exc
     packet = recall_module.recall(found, query, budget_chars=cfg.budget_prompt, max_items=limit)
@@ -307,6 +322,7 @@ def _seamem_search(arguments: Mapping[str, Any]) -> tuple[str, bool]:
         'query': query,
         'k': limit,
         'shards_scanned': len(found),
+        'shard_limit': shard_limit,
         'items': len(merged),
         'budget_chars': cfg.budget_prompt,
         'used_chars': used,
@@ -433,7 +449,7 @@ def _seamem_stats(_arguments: Mapping[str, Any]) -> tuple[str, bool]:
     }
     try:
         shards_module = _sibling('shards')
-        payload['shards'] = len(shards_module.load_shards(cfg.state_dir, limit=100000))
+        payload['shards'] = _shard_count(shards_module, cfg.state_dir)
         payload['shard_status'] = 'ok'
     except ImportError as exc:
         payload['shard_status'] = f'unavailable: {exc}'

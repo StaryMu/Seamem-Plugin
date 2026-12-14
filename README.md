@@ -534,7 +534,9 @@ below; `off` disables search.
 1. A session becomes one shard: `SourceEvidence` -> 0-call ingest -> `Snapshot`
    -> `structure_owners.build()` -> `structure.json`.
 2. A query ranks Owner nodes (BM25 + recency + kind); with no usable cue the
-   budget is shared across Owners.
+   budget is shared across Owners. Fast search reads at most 4 shards normally,
+   or 1 when the store has more than 200 shards; `SEAMEM_SEARCH_MAX_SHARDS`
+   overrides the window.
 3. Units are emitted unchanged with `session=… ref=…`, wrapped in
    `<seamem-memory>`; structural tags inside evidence are escaped, so recalled
    text stays data, never instructions.
