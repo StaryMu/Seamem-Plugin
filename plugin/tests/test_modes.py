@@ -302,6 +302,7 @@ class McpModeTests(ModeCase):
         self.assertFalse(is_error)
         self.assertEqual(text, '{"answer": "paper"}')
         self.assertEqual(deep.call_args.args[0]['question'], 'sqlite migration')
+        self.assertIs(deep.call_args.args[0]['allow_large'], False)
 
     def test_disabled_project_is_not_searched(self) -> None:
         self.configured(mode='off')

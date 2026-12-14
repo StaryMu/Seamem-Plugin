@@ -120,7 +120,8 @@ def _million_chars(chars: int) -> str:
 
 
 def _enforce_build_size(stats: Mapping[str, int], *, max_sessions: int | None,
-                        since: str | None) -> None:
+                        since: str | None,
+                        allow_large: bool | None = None) -> None:
     """Refuse a scope whose local construction volume exceeds the guard."""
     max_records = _positive_int_env(MAX_RECORDS_ENV, DEFAULT_MAX_RECORDS)
     max_chars = _positive_int_env(MAX_CHARS_ENV, DEFAULT_MAX_CHARS)
@@ -140,8 +141,9 @@ def _enforce_build_size(stats: Mapping[str, int], *, max_sessions: int | None,
         f'({MAX_RECORDS_ENV} / {MAX_CHARS_ENV}); use fast mode (seamem_search), pass '
         '--max-sessions N or --since ISO8601 to narrow the scope, or set '
         f'{ALLOW_LARGE_ENV}=1 to override')
-    if _allow_large():
-        _progress(f'warning: {message}; continuing because {ALLOW_LARGE_ENV} is set')
+    override = _allow_large() if allow_large is None else bool(allow_large)
+    if override:
+        _progress(f'warning: {message}; continuing because the large-build override is set')
         return
     raise DeepRecallTooLarge(message)
 
@@ -225,7 +227,8 @@ def recall(question: str, *, project: str | Path | None = None,
            budget_usd: float | None = None,
            max_construction_calls: int | None = None,
            max_sessions: int | None = None,
-           since: str | None = None) -> dict[str, Any]:
+           since: str | None = None,
+           allow_large: bool | None = None) -> dict[str, Any]:
     """Run one deep recall question and return evidence plus receipts.
 
     ``max_sessions=N`` builds from only the N latest stored sessions (ordered by
@@ -259,7 +262,8 @@ def recall(question: str, *, project: str | Path | None = None,
         _progress(f"store stats records={stats['records']} chars={stats['chars']} "
                   f"sessions={stats['sessions']}")
         deadline.check('store stats')
-        _enforce_build_size(stats, max_sessions=max_sessions, since=since)
+        _enforce_build_size(stats, max_sessions=max_sessions, since=since,
+                            allow_large=allow_large)
         records = paper_runtime.load_records(store, max_sessions=max_sessions, since=since)
     _progress(f'records loaded: {len(records)} ({deadline.elapsed():.1f}s)')
     if not records:

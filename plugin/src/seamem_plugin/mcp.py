@@ -184,6 +184,11 @@ _TOOLS: tuple[dict[str, Any], ...] = (
                     'description': ('Build from sessions that started at or after this ISO 8601 '
                                     'timestamp; combines with max_sessions.'),
                 },
+                'allow_large': {
+                    'type': 'boolean',
+                    'description': ('Explicitly override the local build guard for this deep call. '
+                                    'Automatic paper-mode seamem_search never uses this override.'),
+                },
             },
             'required': ['question'],
             'additionalProperties': False,
@@ -276,7 +281,8 @@ def _seamem_search(arguments: Mapping[str, Any]) -> tuple[str, bool]:
     if not cfg.enabled or cfg.mode == 'off':
         return project_disabled_payload(), True
     if cfg.mode == 'paper':
-        return _seamem_recall_deep({'question': query, 'budget': min(cfg.budget_prompt, 50000)})
+        return _seamem_recall_deep({'question': query, 'budget': min(cfg.budget_prompt, 50000),
+                                    'allow_large': False})
     try:
         shards_module = _sibling('shards')
         recall_module = _sibling('recall')
@@ -366,6 +372,9 @@ def _seamem_recall_deep(arguments: Mapping[str, Any]) -> tuple[str, bool]:
         if not isinstance(since, str) or not since.strip():
             raise ValueError('since must be an ISO 8601 timestamp string')
         since = since.strip()
+    allow_large = arguments.get('allow_large')
+    if allow_large is not None and not isinstance(allow_large, bool):
+        raise ValueError('allow_large must be a boolean')
     raw_usd = arguments.get('budget_usd')
     budget_usd = None
     if raw_usd is not None:
@@ -378,7 +387,8 @@ def _seamem_recall_deep(arguments: Mapping[str, Any]) -> tuple[str, bool]:
     try:
         result = deep_recall.recall(question, project=str(project_root()),
                                     budget_calls=budget_calls, budget_usd=budget_usd,
-                                    max_sessions=max_sessions, since=since)
+                                    max_sessions=max_sessions, since=since,
+                                    allow_large=allow_large)
     except Exception as exc:
         raise RuntimeError(f'deep recall failed: {exc}') from exc
     return json.dumps(result, ensure_ascii=False, indent=2, default=str), False

@@ -19,8 +19,10 @@ Exceeding either limit raises `DeepRecallTooLarge` before any model call runs.
 The error reports the observed record count and character total, the limit that
 was crossed, and the remedies: scope the run (`--max-sessions`, `--since`),
 ingest less history, or, deliberately, set `SEAMEM_DEEP_ALLOW_LARGE=1`. That
-override disables the guard for the run and logs a warning; it does not change
-`--max-construction-calls`.
+override disables the guard for an explicit `seamem-plugin deep` or
+`seamem_recall_deep` run and logs a warning; it does not change
+`--max-construction-calls`. Automatic paper-mode `seamem_search` hard-disables
+the override, so an agent's routine search cannot start a full-store build.
 
 `--max-construction-calls` caps model calls only. It does not bound the local
 descriptor and source volume; this guard does.

@@ -264,8 +264,10 @@ Paper construction loads the whole store before its first model call, so its
 local build volume grows with the store. `SEAMEM_DEEP_MAX_RECORDS` (default
 `100000`) and `SEAMEM_DEEP_MAX_CHARS` (default `268435456`, 256 million characters) are checked
 before records are materialized; exceeding either raises `DeepRecallTooLarge`
-with the observed value, the limit and remedies, and `SEAMEM_DEEP_ALLOW_LARGE=1`
-overrides the guard with a warning.
+with the observed value, the limit and remedies. `SEAMEM_DEEP_ALLOW_LARGE=1`
+overrides the guard with a warning, but only for an explicit
+`seamem-plugin deep` or `seamem_recall_deep` call; automatic paper-mode
+`seamem_search` hard-disables that override and returns the guard error.
 
 Build over a bounded subset with `seamem-plugin deep --max-sessions N` and/or
 `--since ISO8601` (also on the `seamem_recall_deep` MCP tool). The scope is

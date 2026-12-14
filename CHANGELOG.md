@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.5 — 2026-12-14
+
+- Automatic paper-mode `seamem_search` no longer honors
+  `SEAMEM_DEEP_ALLOW_LARGE`. The override remains available to an explicit
+  `seamem-plugin deep` / `seamem_recall_deep` call, so a routine search cannot
+  start a full-store build and block the serial MCP server.
+
 ## 2.2.4 — 2026-12-13
 
 - Fix `UserPromptSubmit` timeouts on very large shard trees: the pointer now

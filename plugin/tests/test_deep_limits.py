@@ -279,6 +279,24 @@ class SizeGuardTest(unittest.TestCase):
         self.assertIn(deep_recall.ALLOW_LARGE_ENV, progress)
         self.assertIn('100,001', progress)
 
+    def test_allow_large_false_overrides_the_environment(self) -> None:
+        stats = {'records': 100_001, 'sessions': 10, 'chars': 1000}
+        with contextlib.ExitStack() as stack:
+            _stats, load_mock, _build = self._enter(stack, stats, ['record'])
+            with mock.patch.dict(os.environ, {'SEAMEM_DEEP_ALLOW_LARGE': '1'}, clear=False), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(deep_recall.DeepRecallTooLarge):
+                    deep_recall._enforce_build_size(stats, max_sessions=None, since=None,
+                                                   allow_large=False)
+        load_mock.assert_not_called()
+
+    def test_allow_large_true_overrides_the_environment(self) -> None:
+        stats = {'records': 100_001, 'sessions': 10, 'chars': 1000}
+        with mock.patch.dict(os.environ, {'SEAMEM_DEEP_ALLOW_LARGE': '0'}, clear=False), \
+                contextlib.redirect_stderr(io.StringIO()):
+            deep_recall._enforce_build_size(stats, max_sessions=None, since=None,
+                                            allow_large=True)
+
     def test_allow_large_truthy_spellings(self) -> None:
         for raw, expected in (('1', True), ('true', True), ('TRUE', True),
                               ('yes', True), ('on', True), ('0', False),
