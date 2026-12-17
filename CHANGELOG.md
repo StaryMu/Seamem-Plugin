@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.10 — 2026-12-17
+
+- Credit Zian Zhao under his GitHub account (@Nemon336) once, instead of
+  listing Nemon336 as a separate contributor; AUTHORS keeps the three paper
+  authors.
+- Correct the paper venue in CITATION.cff, docs/PAPERS.md and START-HERE to
+  ACL Rolling Review (ARR); ICLR 2027 was a historical directory name.
+
 ## 2.2.9 — 2026-12-14
 
 - Scope deep construction by real transcript time: `--since` filters

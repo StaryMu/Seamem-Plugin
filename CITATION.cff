@@ -5,9 +5,9 @@ abstract: >-
   Software accompanying "SeaMem: Structured Evidence Access for Long-Term Agent
   Memory" (arXiv:2612.13756), an ACL Rolling Review (ARR) submission under review.
 type: software
-version: 2.2.9
+version: 2.2.10
 license: MIT
-date-released: 2026-12-12
+date-released: 2026-12-17
 authors:
   - family-names: Zhao
     given-names: Zian
