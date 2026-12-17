@@ -600,4 +600,4 @@ See [INTEGRATION.md](INTEGRATION.md) (design contract) and [SPEC.md](SPEC.md) (i
 
 ## Contributors
 
-Zian Zhao, Mingxing Mu, Lu Mi (paper authors); Nemon336 (contributor).
+Zian Zhao ([@Nemon336](https://github.com/Nemon336)), Mingxing Mu ([@StaryMu](https://github.com/StaryMu)), Lu Mi (paper authors).

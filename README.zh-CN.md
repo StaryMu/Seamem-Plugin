@@ -436,7 +436,7 @@ fast 模式不需要这些；未安装时 deep recall 会返回明确的
 
 ## 贡献者
 
-Zian Zhao、Mingxing Mu、Lu Mi（论文作者）；Nemon336（贡献者）。
+Zian Zhao（[@Nemon336](https://github.com/Nemon336)）、Mingxing Mu（[@StaryMu](https://github.com/StaryMu)）、Lu Mi（论文作者）。
 ## 论文
 
 本插件对应 **SeaMem: Structured Evidence Access for Long-Term Agent Memory**，作者

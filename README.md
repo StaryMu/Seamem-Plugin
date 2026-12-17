@@ -653,7 +653,7 @@ See [INTEGRATION.md](plugin/INTEGRATION.md) (design contract) and [SPEC.md](plug
 
 ## Contributors
 
-Zian Zhao, Mingxing Mu, Lu Mi (paper authors); Nemon336 (contributor).
+Zian Zhao ([@Nemon336](https://github.com/Nemon336)), Mingxing Mu ([@StaryMu](https://github.com/StaryMu)), Lu Mi (paper authors).
 ## Paper
 
 The plugin accompanies **SeaMem: Structured Evidence Access for Long-Term Agent
