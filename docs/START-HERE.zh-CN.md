@@ -19,7 +19,7 @@
 - 构建、查询时访问和作答是分离的角色。**Planner** 跨 Owner 追踪线索；当问题不携带可用线索时，**结构化读取** 让每个 Owner 分得一份预算。
 - Reader 始终收到原始源文本。生成的描述只用于路由，从不作为答案。
 
-论文题为 **SeaMem: Structured Evidence Access for Long-Term Agent Memory**，作者为 Zian Zhao、Mingxing Mu 和 Lu Mi：[arXiv:2612.13756](https://arxiv.org/abs/2612.13756)，同时也是 ICLR 2027 投稿。引用细节见 [PAPERS.md](PAPERS.md)。
+论文题为 **SeaMem: Structured Evidence Access for Long-Term Agent Memory**，作者为 Zian Zhao、Mingxing Mu 和 Lu Mi：[arXiv:2612.13756](https://arxiv.org/abs/2612.13756)，同时也是 ACL Rolling Review（ARR）投稿。引用细节见 [PAPERS.md](PAPERS.md)。
 
 ### 本仓库新增了什么
 

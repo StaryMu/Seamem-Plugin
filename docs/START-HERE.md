@@ -19,7 +19,7 @@ The paper keeps history verbatim and makes access to it structured.
 - Construction, query-time access and answering are separate roles. A **Planner** follows cues across Owners; a **structured read** gives every Owner a share of the budget when the question carries no usable cue.
 - The Reader always receives original source text. Generated descriptions are used only for routing, never as the answer.
 
-The paper is **SeaMem: Structured Evidence Access for Long-Term Agent Memory** by Zian Zhao, Mingxing Mu and Lu Mi: [arXiv:2612.13756](https://arxiv.org/abs/2612.13756), also an ICLR 2027 submission. See [PAPERS.md](PAPERS.md) for citation details.
+The paper is **SeaMem: Structured Evidence Access for Long-Term Agent Memory** by Zian Zhao, Mingxing Mu and Lu Mi: [arXiv:2612.13756](https://arxiv.org/abs/2612.13756), also an ACL Rolling Review (ARR) submission. See [PAPERS.md](PAPERS.md) for citation details.
 
 ### What this repository adds
 

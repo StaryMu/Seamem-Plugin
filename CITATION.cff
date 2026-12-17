@@ -3,7 +3,7 @@ message: "If you use SeaMem, please cite the paper."
 title: SeaMem
 abstract: >-
   Software accompanying "SeaMem: Structured Evidence Access for Long-Term Agent
-  Memory" (arXiv:2612.13756), an ICLR 2027 submission under review.
+  Memory" (arXiv:2612.13756), an ACL Rolling Review (ARR) submission under review.
 type: software
 version: 2.2.9
 license: MIT

@@ -9,7 +9,7 @@
 | Authors | Zian Zhao, Mingxing Mu, Lu Mi |
 | arXiv | arXiv:2612.13756v1 [cs.CL], 25 Oct 2026 |
 | Link | <https://arxiv.org/abs/2612.13756> |
-| Venue | ICLR 2027 submission (under review) |
+| Venue | ACL Rolling Review (ARR) submission (under review) |
 | Code | `main` (plugin + engine); `paper-code` branch (full paper reproduction) |
 
 BibTeX:
@@ -26,7 +26,7 @@ BibTeX:
 
 ## Review status
 
-The paper is public on arXiv with its author list. It is also an ICLR 2027
+The paper is public on arXiv with its author list. It is also an ACL Rolling Review (ARR)
 submission under review. If you are preparing a review or citing the submission,
 follow the venue's anonymity policy; the repository uses the public arXiv
 metadata.
